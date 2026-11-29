@@ -729,13 +729,19 @@ function MonitorChart({ compact = false }: { compact?: boolean }) {
 
 function Overview({ onConnectionClick }: { onConnectionClick: () => void }) {
   const { status, error, samples } = useAirWatch();
+  const nativePlatform = Capacitor.isNativePlatform();
+  const offlineLabel = nativePlatform
+    ? "Device offline"
+    : airwatchCloudConfigured
+      ? "Waiting for cloud readings"
+      : "Cloud sync not configured";
   const updated = status?.valid ? `${Math.max(0, status.uptimeSeconds - Math.floor(status.lastReadingUptime / 1000))} sec ago` : "No sensor reading";
   return (
     <>
       <div className="demo-banner">
         <Icon name="info" size={17} />
         <div>
-            <b>{status ? "Live device" : "Device offline"}</b>
+            <b>{status ? (nativePlatform ? "Live device" : "Cloud readings available") : offlineLabel}</b>
           <span>
             {error || (status?.valid ? "Showing sensor readings received from the ESP32." : "Waiting for a valid SCD41 reading.")}
           </span>
@@ -1088,6 +1094,7 @@ function ControlsPage({ toast }: { toast: (text: string) => void }) {
 }
 function BluetoothPage() {
   const { status, error, bluetoothConnected } = useAirWatch();
+  const nativePlatform = Capacitor.isNativePlatform();
   const [bluetoothDevices, setBluetoothDevices] = useState<BluetoothDeviceInfo[]>([]);
   const [bluetoothScanning, setBluetoothScanning] = useState(false);
   const [bluetoothMessage, setBluetoothMessage] = useState("");
@@ -1132,7 +1139,10 @@ function BluetoothPage() {
               <span className="eyebrow">Phone to device</span>
               <h2>Bluetooth setup</h2>
             </div>
-            <StatusDot online={bluetoothConnected} label={bluetoothConnected ? "Bluetooth connected" : "Not connected"} />
+            <StatusDot
+              online={nativePlatform && bluetoothConnected}
+              label={!nativePlatform ? "APK required" : bluetoothConnected ? "Bluetooth connected" : "Not connected"}
+            />
           </div>
           <p>Keep Bluetooth enabled. The APK automatically connects to an AirWatch device and streams its sensor status.</p>
           {Capacitor.isNativePlatform()
@@ -1151,7 +1161,7 @@ function BluetoothPage() {
           {bluetoothMessage && <p className="bluetooth-message" role="status">{bluetoothMessage}</p>}
         </section>
       {Capacitor.isNativePlatform() && error && <p className="bluetooth-message" role="status">{error}</p>}
-      <section className="panel network-hero"><div className="signal-orb"><Icon name="bluetooth" size={32} /></div><div><span className="eyebrow">Connection status</span><h2>{bluetoothConnected ? "Connected over Bluetooth" : "Looking for AirWatch"}</h2><p>{status?.valid ? `Live reading: ${status.co2} ppm CO₂` : "Sensor data appears here when the phone receives the next update."}</p></div><StatusDot online={bluetoothConnected} label={bluetoothConnected ? "BLE connected" : "Waiting"} /></section>
+      <section className="panel network-hero"><div className="signal-orb"><Icon name="bluetooth" size={32} /></div><div><span className="eyebrow">Connection status</span><h2>{!nativePlatform ? "Connect with the APK" : bluetoothConnected ? "Connected over Bluetooth" : "Looking for AirWatch"}</h2><p>{!nativePlatform ? "The website cannot connect to Bluetooth directly. Use the APK to connect; cloud readings will appear on the dashboard." : status?.valid ? `Live reading: ${status.co2} ppm CO₂` : "Sensor data appears here when the phone receives the next update."}</p></div><StatusDot online={nativePlatform && bluetoothConnected} label={!nativePlatform ? "APK required" : bluetoothConnected ? "BLE connected" : "Waiting"} /></section>
     </div></div>
   </div>;
 }
@@ -1922,12 +1932,16 @@ export default function App() {
             <p>
               <b>AirWatch Device</b>
               <small>
-                <i /> {bluetoothConnected ? "Bluetooth connected" : "Disconnected"}
+                <i /> {Capacitor.isNativePlatform()
+                  ? bluetoothConnected ? "Bluetooth connected" : "Disconnected"
+                  : status ? "Cloud data available" : airwatchCloudConfigured ? "Waiting for cloud data" : "Cloud not configured"}
               </small>
             </p>
             <button>•••</button>
           </div>
-          <span>ESP32-S3 · {bluetoothConnected ? "BLE link active" : "Bluetooth unavailable"}</span>
+          <span>ESP32-S3 · {Capacitor.isNativePlatform()
+            ? bluetoothConnected ? "BLE link active" : "Bluetooth unavailable"
+            : status ? "Cloud readings loaded" : airwatchCloudConfigured ? "No cloud readings yet" : "Cloud sync not configured"}</span>
           {!Capacitor.isNativePlatform() && cloudAccount.configured && (
             <button
               className="sidebar-account-button"
@@ -1971,7 +1985,7 @@ export default function App() {
                   <Icon name="clock" size={17} />
                   <span>{now}</span>
                 </div>
-                <div className="last-sync"><i />{status ? <>Last response <b>{lastSuccess ? new Date(lastSuccess).toLocaleTimeString() : "just now"}</b></> : <b>Device offline</b>}</div>
+                <div className="last-sync"><i />{status ? <>{Capacitor.isNativePlatform() ? "Last response" : "Cloud checked"} <b>{lastSuccess ? new Date(lastSuccess).toLocaleTimeString() : "just now"}</b></> : <b>{Capacitor.isNativePlatform() ? "Device offline" : airwatchCloudConfigured ? "Waiting for cloud data" : "Cloud not configured"}</b>}</div>
                 <button className="icon-button" onClick={() => notify("No new alerts")}>
                   <Icon name="bell" />
                   <i />
