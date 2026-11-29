@@ -1824,12 +1824,11 @@ export default function App() {
       setThemePending(false);
     }
   };
-  const publicWebPage = !Capacitor.isNativePlatform() && (active === "Home" || active === "Deployment Guide");
-  if (cloudAccount.configured && cloudAccount.loading && !publicWebPage) {
+  if (Capacitor.isNativePlatform() && cloudAccount.configured && cloudAccount.loading) {
     return <main className="cloud-auth-page"><p role="status">Loading your private AirWatch account…</p></main>;
   }
-  if (cloudAccount.configured && !cloudAccount.user && !publicWebPage) {
-    return <CloudAccountScreen onBack={!Capacitor.isNativePlatform() ? () => setActive("Home") : undefined} />;
+  if (Capacitor.isNativePlatform() && cloudAccount.configured && !cloudAccount.user) {
+    return <CloudAccountScreen />;
   }
   if (!Capacitor.isNativePlatform() && showcase === "mobile") return <MobileApp onExit={() => setShowcase("web")} />;
   if (!Capacitor.isNativePlatform() && showcase === "device") return <DeviceUI onExit={() => setShowcase("web")} />;
