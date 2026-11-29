@@ -3,9 +3,23 @@ import { Capacitor } from "@capacitor/core";
 import { getDeviceStatus, getSensorHistory, type DeviceStatus, type HistorySample } from "../services/airwatchApi";
 import { airwatchCloudConfigured, getCloudSnapshot, uploadAirWatchReading } from "../services/airwatchCloud";
 import { bluetooth, type BluetoothDeviceInfo } from "../services/airwatchBluetooth";
+import {
+  closeBluetoothSession,
+  loadLocalAirWatchHistory,
+  openBluetoothSession,
+  recordDevicePowerState,
+  saveLocalReading,
+  type DevicePowerEvent,
+  type DeviceSession,
+  type StoredReading,
+} from "../services/airwatchLocalHistory";
 function useAirWatchPolling() {
   const [status, setStatus] = useState<DeviceStatus | null>(null);
   const [samples, setSamples] = useState<HistorySample[]>([]);
+  const [localReadings, setLocalReadings] = useState<StoredReading[]>([]);
+  const [deviceSessions, setDeviceSessions] = useState<DeviceSession[]>([]);
+  const [powerEvents, setPowerEvents] = useState<DevicePowerEvent[]>([]);
+  const [historyError, setHistoryError] = useState("");
   const [error, setError] = useState("");
   const [cloudSyncError, setCloudSyncError] = useState("");
   const [lastSuccess, setLastSuccess] = useState<number | null>(null);
@@ -56,12 +70,29 @@ function useAirWatchPolling() {
     let cloudUploadInFlight = false;
     const listeners: Array<{ remove(): Promise<void> }> = [];
     if (Capacitor.isNativePlatform()) {
+      void loadLocalAirWatchHistory()
+        .then((history) => {
+          if (!active) return;
+          setLocalReadings(history.readings);
+          setDeviceSessions(history.sessions);
+          setPowerEvents(history.powerEvents);
+        })
+        .catch((e: unknown) => {
+          if (active) setHistoryError(e instanceof Error ? e.message : "Could not load saved readings");
+        });
       void bluetooth.onStatus((nextStatus) => {
         if (!active) return;
         setStatus(nextStatus);
         setLastSuccess(Date.now());
         setError("");
         const now = Date.now();
+        void recordDevicePowerState(nextStatus.systemOn, now)
+          .then((event) => {
+            if (active && event) setPowerEvents((current) => [...current, event]);
+          })
+          .catch((e: unknown) => {
+            if (active) setHistoryError(e instanceof Error ? e.message : "Could not save device power history");
+          });
         const phoneEpochSeconds = Math.floor(now / 1000);
         if (nextStatus.lastReadingEpoch > 0 && Math.abs(nextStatus.lastReadingEpoch - phoneEpochSeconds) <= 15) {
           phoneClockSynced = true;
@@ -99,23 +130,54 @@ function useAirWatchPolling() {
             });
         }
         if (nextStatus.valid) {
+          const sample = {
+            uptime: nextStatus.uptimeSeconds,
+            epoch: nextStatus.lastReadingEpoch || phoneEpochSeconds,
+            co2: nextStatus.co2,
+            temp: nextStatus.temperature,
+            hum: nextStatus.humidity,
+          };
           setSamples((current) => [
             ...current.slice(-359),
-            {
-              uptime: nextStatus.uptimeSeconds,
-              epoch: nextStatus.lastReadingEpoch ?? 0,
-              co2: nextStatus.co2,
-              temp: nextStatus.temperature,
-              hum: nextStatus.humidity,
-            },
+            sample,
           ]);
+          void saveLocalReading(activeDeviceName, nextStatus.lastReadingUptime, sample)
+            .then(({ reading, session }) => {
+              if (!active) return;
+              if (reading) setLocalReadings((current) => [...current, reading]);
+              if (session) {
+                setDeviceSessions((current) => current.map((item) => item.id === session.id ? session : item));
+              }
+            })
+            .catch((e: unknown) => {
+              if (active) setHistoryError(e instanceof Error ? e.message : "Could not save sensor reading");
+            });
         }
       }).then((listener) => listeners.push(listener));
       void bluetooth.onConnectionState((state) => {
         if (!active) return;
+        const wasConnected = bleConnected;
         setBluetoothConnected(!!state.connected);
         bleConnected = !!state.connected;
         connecting = false;
+        if (bleConnected !== wasConnected) {
+          const sessionChange = bleConnected
+            ? openBluetoothSession(state.name ?? activeDeviceName)
+            : closeBluetoothSession();
+          void sessionChange
+            .then((session) => {
+              if (!active || !session) return;
+              setDeviceSessions((current) => {
+                const index = current.findIndex((item) => item.id === session.id);
+                return index < 0
+                  ? [...current, session]
+                  : current.map((item) => item.id === session.id ? session : item);
+              });
+            })
+            .catch((e: unknown) => {
+              if (active) setHistoryError(e instanceof Error ? e.message : "Could not save Bluetooth session");
+            });
+        }
         if (!bleConnected) {
           phoneClockSynced = false;
           phoneClockSyncInFlight = false;
@@ -155,6 +217,18 @@ function useAirWatchPolling() {
             setBluetoothDevice(device);
             setBluetoothConnected(true);
             setError("");
+            void openBluetoothSession(device.name).then((session) => {
+              if (active) {
+                setDeviceSessions((current) => {
+                  const index = current.findIndex((item) => item.id === session.id);
+                  return index < 0
+                    ? [...current, session]
+                    : current.map((item) => item.id === session.id ? session : item);
+                });
+              }
+            }).catch((e: unknown) => {
+              if (active) setHistoryError(e instanceof Error ? e.message : "Could not save Bluetooth session");
+            });
           })
           .catch((e) => {
             connecting = false;
@@ -206,6 +280,10 @@ function useAirWatchPolling() {
   return {
     status,
     samples,
+    localReadings,
+    deviceSessions,
+    powerEvents,
+    historyError,
     error,
     cloudSyncError,
     lastSuccess,

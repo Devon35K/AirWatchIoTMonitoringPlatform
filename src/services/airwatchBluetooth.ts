@@ -16,7 +16,7 @@ interface AirWatchBluetoothPlugin {
   setControl(options: { json: string }): Promise<void>;
   disconnect(): Promise<void>;
   addListener(eventName: "deviceFound", listenerFunc: (device: BluetoothDeviceInfo) => void): Promise<{ remove(): Promise<void> }>;
-  addListener(eventName: "connectionState", listenerFunc: (state: { connected?: boolean; reason?: string }) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(eventName: "connectionState", listenerFunc: (state: { connected?: boolean; name?: string; reason?: string }) => void): Promise<{ remove(): Promise<void> }>;
   addListener(eventName: "status", listenerFunc: (value: { json: string }) => Promise<void> | void): Promise<{ remove(): Promise<void> }>;
   addListener(eventName: "scanFinished", listenerFunc: () => void): Promise<{ remove(): Promise<void> }>;
   addListener(eventName: "scanFailed", listenerFunc: (error: { errorCode: number }) => void): Promise<{ remove(): Promise<void> }>;
@@ -35,7 +35,7 @@ export const bluetooth = {
   disconnect: () => AirWatchBluetooth.disconnect(),
   onDeviceFound: (listener: (device: BluetoothDeviceInfo) => void) =>
     AirWatchBluetooth.addListener("deviceFound", listener),
-  onConnectionState: (listener: (state: { connected?: boolean; reason?: string }) => void) =>
+  onConnectionState: (listener: (state: { connected?: boolean; name?: string; reason?: string }) => void) =>
     AirWatchBluetooth.addListener("connectionState", listener),
   onStatus: (listener: (status: DeviceStatus) => void) =>
     AirWatchBluetooth.addListener("status", async (value) => {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { Capacitor } from "@capacitor/core";
 import { useAirWatch } from "./hooks/useAirWatch";
 import { useCloudAccount } from "./hooks/useCloudAccount";
-import { setBuzzerMuted, setDisplayTheme, setFanMode } from "./services/airwatchApi";
+import { setBuzzerMuted, setDisplayTheme, setFanMode, type HistorySample } from "./services/airwatchApi";
 import { bluetooth, type BluetoothDeviceInfo } from "./services/airwatchBluetooth";
 import { airwatchCloudConfigured } from "./services/airwatchCloud";
 import CloudAccountScreen from "./components/CloudAccountScreen";
@@ -896,17 +896,54 @@ function Overview({ onConnectionClick }: { onConnectionClick: () => void }) {
 }
 
 function HistoryPage() {
-  const { samples } = useAirWatch();
+  const { samples, localReadings, deviceSessions, powerEvents, historyError } = useAirWatch();
+  const isNative = Capacitor.isNativePlatform();
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"table" | "chart">("table");
-  const rows = samples.slice().reverse().map((s) => [s.epoch ? new Date(s.epoch * 1000).toLocaleString() : `Uptime ${Math.floor(s.uptime / 60)}m ${s.uptime % 60}s`, s.co2, s.temp, s.hum, s.co2 < 800 ? "Excellent" : s.co2 < 1200 ? "Good" : s.co2 < 2000 ? "Poor" : "Unhealthy"] as (string | number)[]);
-  const filtered = rows.filter((r) =>
-    r.join(" ").toLowerCase().includes(query.toLowerCase()),
+  const readings = isNative ? localReadings : samples;
+  const rows = readings.slice().reverse().map((sample, index) => ({
+    key: "id" in sample && typeof sample.id === "string" ? sample.id : `${sample.epoch}-${index}`,
+    sample,
+    timestamp: sample.epoch ? new Date(sample.epoch * 1000) : null,
+    classification: sample.co2 < 800 ? "Excellent" : sample.co2 < 1200 ? "Good" : sample.co2 < 2000 ? "Poor" : "Unhealthy",
+  }));
+  const filtered = rows.filter((row) =>
+    `${row.timestamp?.toLocaleString() ?? `Uptime ${Math.floor(row.sample.uptime / 60)}m`} ${row.sample.co2} ${row.sample.temp} ${row.sample.hum} ${row.classification}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
   );
+  const allTimePeak = readings.reduce<HistorySample | null>(
+    (peak, sample) => !peak || sample.co2 > peak.co2 ? sample : peak,
+    null,
+  );
+  const formatDateTime = (time: number | null) => time === null ? "Still connected" : new Date(time).toLocaleString();
   const download = () => {
     const csv = [
-      "Timestamp,CO2 ppm,Temperature C,Humidity %,Classification",
-      ...rows.map((r) => r.join(",")),
+      "Measurement timestamp,CO2 ppm,Temperature C,Humidity %,Classification",
+      ...rows.map(({ sample, timestamp, classification }) => [
+        timestamp?.toLocaleString() ?? `Uptime ${sample.uptime}`,
+        sample.co2,
+        sample.temp,
+        sample.hum,
+        classification,
+      ].map((value) => `"${String(value).replace(/"/g, '""')}"`).join(",")),
+      "",
+      "Bluetooth sessions",
+      "Device,Opened,Closed,Peak CO2 ppm,Peak timestamp",
+      ...deviceSessions.slice().reverse().map((session) => [
+        session.deviceName,
+        formatDateTime(session.openedAt),
+        session.closedAt === null ? "Still connected" : formatDateTime(session.closedAt),
+        session.peakCo2 ?? "",
+        session.peakAt === null ? "" : formatDateTime(session.peakAt * 1000),
+      ].map((value) => `"${String(value).replace(/"/g, '""')}"`).join(",")),
+      "",
+      "Device power events",
+      "Event,Timestamp",
+      ...powerEvents.slice().reverse().map((event) => [
+        event.kind === "observed" ? `First observed ${event.systemOn ? "ON" : "OFF"}` : `Turned ${event.systemOn ? "ON" : "OFF"}`,
+        formatDateTime(event.at),
+      ].map((value) => `"${String(value).replace(/"/g, '""')}"`).join(",")),
     ].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -923,13 +960,63 @@ function HistoryPage() {
       <div className="session-note">
         <Icon name="clock" />
         <div>
-          <b>Session storage only</b>
+          <b>{isNative ? "Saved on this phone" : "Cloud reading history"}</b>
           <span>
-            Measurements will be cleared if the device restarts or loses power. Persistent storage
-            is not configured.
+            {isNative
+              ? "Sensor records, Bluetooth open/close times, and session peak CO₂ are saved on this phone."
+              : "Readings are loaded from the AirWatch cloud service."}
           </span>
         </div>
       </div>
+      {isNative && (
+        <>
+          {historyError && <p className="history-error" role="alert">{historyError}</p>}
+          <div className="history-summary">
+            <div><span>Saved readings</span><b>{localReadings.length}</b></div>
+            <div>
+              <span>Highest CO₂ recorded</span>
+              <b>{allTimePeak ? `${allTimePeak.co2} ppm` : "No readings yet"}</b>
+              {allTimePeak?.epoch ? <small>{new Date(allTimePeak.epoch * 1000).toLocaleString()}</small> : null}
+            </div>
+          </div>
+          <section className="panel activity-panel">
+            <div className="panel-title-row"><div><h2>Bluetooth sessions</h2><p>Connection open/close times and each session's peak CO₂.</p></div></div>
+            <div className="table-scroll">
+              <table>
+                <thead><tr><th>Device</th><th>Opened</th><th>Closed</th><th>Peak CO₂</th></tr></thead>
+                <tbody>
+                  {deviceSessions.slice().reverse().map((session) => (
+                    <tr key={session.id}>
+                      <td>{session.deviceName}</td>
+                      <td>{formatDateTime(session.openedAt)}</td>
+                      <td>{session.closedAt === null ? "Connected" : formatDateTime(session.closedAt)}</td>
+                      <td>{session.peakCo2 === null ? "Waiting for reading" : <>{session.peakCo2} ppm<span>{session.peakAt === null ? "" : formatDateTime(session.peakAt * 1000)}</span></>}</td>
+                    </tr>
+                  ))}
+                  {!deviceSessions.length && <tr><td colSpan={4}>No Bluetooth sessions recorded yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section className="panel activity-panel">
+            <div className="panel-title-row"><div><h2>Device power history</h2><p>Power changes are timestamped when the APK receives the updated device state.</p></div></div>
+            <div className="table-scroll">
+              <table>
+                <thead><tr><th>Device state</th><th>Date and time</th></tr></thead>
+                <tbody>
+                  {powerEvents.slice().reverse().map((event) => (
+                    <tr key={event.id}>
+                      <td>{event.kind === "observed" ? `First observed ${event.systemOn ? "ON" : "OFF"}` : `Turned ${event.systemOn ? "ON" : "OFF"}`}</td>
+                      <td>{formatDateTime(event.at)}</td>
+                    </tr>
+                  ))}
+                  {!powerEvents.length && <tr><td colSpan={2}>No device power changes recorded yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
       <section className="panel table-panel">
         <div className="toolbar">
           <label className="search-box">
@@ -962,7 +1049,7 @@ function HistoryPage() {
             <table>
               <thead>
                 <tr>
-                  <th>Timestamp</th>
+                  <th>Date and time</th>
                   <th>CO₂</th>
                   <th>Temperature</th>
                   <th>Humidity</th>
@@ -970,29 +1057,30 @@ function HistoryPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((r, i) => (
-                  <tr key={i}>
+                {filtered.map(({ key, sample, timestamp, classification }) => (
+                  <tr key={key}>
                     <td>
-                      <b>Today</b>
-                      <span>{r[0]}</span>
+                      {timestamp ? timestamp.toLocaleDateString() : "Device uptime"}
+                      <span>{timestamp ? timestamp.toLocaleTimeString() : `${Math.floor(sample.uptime / 60)}m ${sample.uptime % 60}s`}</span>
                     </td>
                     <td>
-                      {r[1]} <small>ppm</small>
+                      {sample.co2} <small>ppm</small>
                     </td>
                     <td>
-                      {r[2]} <small>°C</small>
+                      {sample.temp} <small>°C</small>
                     </td>
                     <td>
-                      {r[3]} <small>%RH</small>
+                      {sample.hum} <small>%RH</small>
                     </td>
                     <td>
-                      <span className={`quality-cell ${r[4].toString().toLowerCase()}`}>
+                      <span className={`quality-cell ${classification.toLowerCase()}`}>
                         <i />
-                        {r[4]}
+                        {classification}
                       </span>
                     </td>
                   </tr>
                 ))}
+                {!filtered.length && <tr><td colSpan={5}>No saved readings match this search.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -1001,7 +1089,7 @@ function HistoryPage() {
           <span>
             Showing {filtered.length} of {rows.length} readings
           </span>
-          <span>Session started today at 9:14 AM</span>
+          <span>{isNative ? "Stored on this phone" : "Loaded from cloud"}</span>
         </div>
       </section>
     </div>
