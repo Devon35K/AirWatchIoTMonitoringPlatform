@@ -22,6 +22,7 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
+#include <WiFi.h>
 
 // Original project GPIOs
 #define PIN_SDA 4
@@ -106,6 +107,13 @@ BLEServer* bleServer=nullptr;
 BLECharacteristic* bleStatusCharacteristic=nullptr;
 BLECharacteristic* bleControlCharacteristic=nullptr;
 volatile bool bleClientConnected=false;
+String wifiSSID, wifiPassword;
+bool wifiConnectRequested=false;
+uint32_t wifiReconnectAt=0;
+String controlFragmentBuffer;
+int controlFragmentSequence=-1;
+int controlFragmentCount=0;
+int nextControlFragment=0;
 
 void textAt(const String& s, int x, int y, uint8_t sz, uint16_t color) {
   tft.setTextWrap(false);
@@ -402,6 +410,25 @@ String getJsonString(const String&body,const char*name){
   }
   return "";
 }
+String jsonQuoted(const String&value){
+  String out="\"";
+  for(size_t i=0;i<value.length();i++){
+    const uint8_t c=(uint8_t)value[i];
+    if(c=='"'||c=='\\'){out+='\\';out+=(char)c;}
+    else if(c=='\b')out+="\\b";
+    else if(c=='\f')out+="\\f";
+    else if(c=='\n')out+="\\n";
+    else if(c=='\r')out+="\\r";
+    else if(c=='\t')out+="\\t";
+    else if(c<0x20){
+      char escaped[7];
+      snprintf(escaped,sizeof(escaped),"\\u%04X",c);
+      out+=escaped;
+    }else out+=(char)c;
+  }
+  out+="\"";
+  return out;
+}
 String makeStatusJson(){
   String out="{";
   out+="\"setupRequired\":false";
@@ -419,8 +446,26 @@ String makeStatusJson(){
   out+=",\"uptimeSeconds\":"+String((unsigned long)(uptimeMs64/1000ULL));
   out+=",\"lastReadingUptime\":"+String((unsigned long)latestSampleMillis);
   out+=",\"lastReadingEpoch\":"+String((unsigned long)latestReadingEpoch);
-  out+=",\"wifi\":{\"connected\":false,\"ssid\":\"\",\"ip\":\"\",\"apSSID\":\"\",\"apIP\":\"\"}}";
+  bool wifiConnected=WiFi.status()==WL_CONNECTED;
+  out+=",\"wifi\":{\"connected\":"+String(wifiConnected?"true":"false");
+  out+=",\"ssid\":"+jsonQuoted(wifiSSID);
+  out+=",\"ip\":"+jsonQuoted(wifiConnected?WiFi.localIP().toString():String(""));
+  out+=",\"apSSID\":\"\",\"apIP\":\"\"}}";
   return out;
+}
+bool validWifiPassword(const String&password){
+  if(password.length()==0)return true;
+  if(password.length()>=8&&password.length()<=63){
+    for(size_t i=0;i<password.length();i++){
+      if((uint8_t)password[i]<0x20||(uint8_t)password[i]>0x7e)return false;
+    }
+    return true;
+  }
+  if(password.length()!=64)return false;
+  for(size_t i=0;i<password.length();i++){
+    if(!isxdigit((unsigned char)password[i]))return false;
+  }
+  return true;
 }
 bool applyControl(const String& body){
   if(body.length()>512)return false;
@@ -428,14 +473,21 @@ bool applyControl(const String& body){
   String mute=getJsonString(body,"muted");
   String theme=getJsonString(body,"displayTheme");
   String unixTime=getJsonString(body,"unixTime");
+  String nextWifiSSID=getJsonString(body,"wifiSSID");
+  String nextWifiPassword=getJsonString(body,"wifiPassword");
   const bool hasFan=body.indexOf("\"fanMode\"")>=0;
   const bool hasMute=body.indexOf("\"muted\"")>=0;
   const bool hasTheme=body.indexOf("\"displayTheme\"")>=0;
   const bool hasTime=body.indexOf("\"unixTime\"")>=0;
-  if(!hasFan&&!hasMute&&!hasTheme&&!hasTime)return false;
+  const bool hasWifiSSID=body.indexOf("\"wifiSSID\"")>=0;
+  const bool hasWifiPassword=body.indexOf("\"wifiPassword\"")>=0;
+  const bool hasWifi=hasWifiSSID&&hasWifiPassword;
+  if(!hasFan&&!hasMute&&!hasTheme&&!hasTime&&!hasWifi)return false;
+  if(hasWifiSSID!=hasWifiPassword)return false;
   if(hasFan&&fm!="auto"&&fm!="on"&&fm!="off")return false;
   if(hasMute&&mute!="true"&&mute!="false")return false;
   if(hasTheme&&theme!="light"&&theme!="dark")return false;
+  if(hasWifi&&(nextWifiSSID.length()==0||nextWifiSSID.length()>32||!validWifiPassword(nextWifiPassword)))return false;
   uint64_t epoch=0;
   if(hasTime){
     if(unixTime.length()==0)return false;
@@ -455,12 +507,77 @@ bool applyControl(const String& body){
     applyDisplayTheme(theme);
     prefs.putString("theme",displayTheme);
   }
+  if(hasWifi){
+    wifiSSID=nextWifiSSID;
+    wifiPassword=nextWifiPassword;
+    prefs.putString("wifi_ssid",wifiSSID);
+    prefs.putString("wifi_password",wifiPassword);
+    wifiConnectRequested=true;
+    wifiReconnectAt=0;
+  }
   fanUpdate();
   if(!soundEnabled){digitalWrite(BUZZER_PIN,LOW);beepState=false;}
   pageNeedsDraw=true;
   return true;
 }
 void updateBLEStatus();
+bool collectControlFragment(const String&frame,String&complete){
+  if(!frame.startsWith("C:"))return false;
+  if(frame.length()<9||frame[8]!=':'){
+    controlFragmentBuffer="";
+    controlFragmentSequence=-1;
+    controlFragmentCount=0;
+    nextControlFragment=0;
+    return true;
+  }
+  char sequenceText[3]={frame[2],frame[3],0};
+  char indexText[3]={frame[4],frame[5],0};
+  char countText[3]={frame[6],frame[7],0};
+  char* end=nullptr;
+  long sequence=strtol(sequenceText,&end,16);
+  if(*end!='\0')return true;
+  long index=strtol(indexText,&end,16);
+  if(*end!='\0')return true;
+  long count=strtol(countText,&end,16);
+  if(*end!='\0'||count<=0||index>=count){
+    controlFragmentBuffer="";
+    controlFragmentSequence=-1;
+    controlFragmentCount=0;
+    nextControlFragment=0;
+    return true;
+  }
+  if(index==0){
+    controlFragmentBuffer="";
+    controlFragmentSequence=(int)sequence;
+    controlFragmentCount=(int)count;
+    nextControlFragment=0;
+  }
+  if(sequence!=controlFragmentSequence||count!=controlFragmentCount||index!=nextControlFragment){
+    controlFragmentBuffer="";
+    controlFragmentSequence=-1;
+    controlFragmentCount=0;
+    nextControlFragment=0;
+    return true;
+  }
+  controlFragmentBuffer+=frame.substring(9);
+  if(controlFragmentBuffer.length()>512){
+    controlFragmentBuffer="";
+    controlFragmentSequence=-1;
+    controlFragmentCount=0;
+    nextControlFragment=0;
+    return true;
+  }
+  nextControlFragment++;
+  if(nextControlFragment==controlFragmentCount){
+    complete=controlFragmentBuffer;
+    controlFragmentBuffer="";
+    controlFragmentSequence=-1;
+    controlFragmentCount=0;
+    nextControlFragment=0;
+    return true;
+  }
+  return true;
+}
 class AirWatchBLEServerCallbacks: public BLEServerCallbacks {
   void onConnect(BLEServer* server){bleClientConnected=true;server->startAdvertising();}
   void onDisconnect(BLEServer* server){bleClientConnected=false;server->startAdvertising();}
@@ -468,6 +585,11 @@ class AirWatchBLEServerCallbacks: public BLEServerCallbacks {
 class AirWatchBLEControlCallbacks: public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* characteristic){
     String body=characteristic->getValue().c_str();
+    String complete;
+    if(collectControlFragment(body,complete)){
+      if(complete.length()==0)return;
+      body=complete;
+    }
     if(!applyControl(body)){Serial.println("[BLE] Rejected invalid control command");return;}
     updateBLEStatus();
     Serial.println("[BLE] Control command applied");
@@ -521,7 +643,34 @@ void setupBLE(){
   updateBLEStatus();
   Serial.println("[BLE] Advertising as "+name);
 }
-void initPreferences(){prefs.begin("airwatch",false);applyDisplayTheme(prefs.getString("theme","dark"));}
+void initPreferences(){
+  prefs.begin("airwatch",false);
+  applyDisplayTheme(prefs.getString("theme","dark"));
+  wifiSSID=prefs.getString("wifi_ssid","");
+  wifiPassword=prefs.getString("wifi_password","");
+  if(wifiSSID.length()>0){
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(wifiSSID.c_str(),wifiPassword.c_str());
+    wifiReconnectAt=millis()+20000UL;
+  }
+}
+void serviceWiFi(){
+  if(wifiSSID.length()==0)return;
+  if(wifiConnectRequested){
+    wifiConnectRequested=false;
+    WiFi.disconnect(false,false);
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(wifiSSID.c_str(),wifiPassword.c_str());
+    wifiReconnectAt=millis()+20000UL;
+    return;
+  }
+  if(WiFi.status()!=WL_CONNECTED&&(int32_t)(millis()-wifiReconnectAt)>=0){
+    WiFi.begin(wifiSSID.c_str(),wifiPassword.c_str());
+    wifiReconnectAt=millis()+20000UL;
+  }
+}
 
 void setup() {
   Serial.begin(115200);
@@ -579,13 +728,14 @@ void setup() {
   delay(220);
   digitalWrite(BUZZER_PIN, LOW);
   pageNeedsDraw = true;
-  Serial.println("[SYSTEM] AirWatch BLE-only firmware ready");
+  Serial.println("[SYSTEM] AirWatch BLE and Wi-Fi firmware ready");
 }
 
 uint32_t lastBLEStatusUpdate=0;
 void loop(){
   uint32_t now=millis();
   uptimeMs64+=(uint32_t)(now-previousMillis32);previousMillis32=now;
+  serviceWiFi();
   checkButtons();
   if(systemOn){
     checkSwipe();

@@ -9,7 +9,7 @@ This guide deploys the public AirWatch website to Render, configures private rea
 - A Render account connected to the GitHub repository.
 - Android build tools installed locally if you need to build a cloud-enabled APK.
 
-The ESP32 communicates with the Android app over Bluetooth Low Energy (BLE). The phone needs internet access to upload readings to Supabase; the ESP32 itself does not connect to the cloud.
+The ESP32 communicates with the Android app over Bluetooth Low Energy (BLE). The APK can also configure a 2.4 GHz router or phone-hotspot connection for the ESP32, but the firmware does not yet upload readings directly. The signed-in phone still needs internet and an active BLE connection to relay readings to Supabase.
 
 ## 1. Create the Supabase table
 
@@ -76,6 +76,8 @@ The generated APK is a debug build for testing. A separate signed release build 
 4. Check the `airwatch_readings` table in Supabase and the website dashboard for that account's readings.
 
 The APK uploads valid readings at most once every 30 seconds. Cloud access is account-protected by Supabase Auth and the table's row-level security policies.
+
+To configure device Wi-Fi, connect to AirWatch over BLE in the APK, open **Settings → ESP32 Wi-Fi connection**, and enter a 2.4 GHz router or phone-hotspot SSID/password. This only joins the ESP32 to Wi-Fi and updates its reported connection status; it does not replace the phone's cloud relay. BLE provisioning is currently unencrypted, so use a trusted test network only.
 
 ## Troubleshooting
 

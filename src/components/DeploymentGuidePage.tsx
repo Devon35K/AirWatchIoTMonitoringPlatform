@@ -19,8 +19,8 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
 
       <div className="guide-callout">
         <b>There are two separate services:</b> Render hosts the website; Supabase handles
-        accounts and private readings. The ESP32 connects to the phone over Bluetooth, not directly
-        to the internet.
+        accounts and private readings. The APK can provision Wi-Fi credentials to the ESP32, but
+        cloud readings still travel through the phone over Bluetooth and the phone's internet.
       </div>
 
       <div className="guide-steps">
@@ -94,6 +94,7 @@ Copy-Item android\\app\\build\\outputs\\apk\\debug\\app-debug.apk public\\downlo
             <ol>
               <li>Open the Render website, create an account, and sign in.</li>
               <li>Install the downloaded APK and sign in with the same account.</li>
+              <li>Optionally, open APK Settings and configure the ESP32 for a 2.4 GHz router or phone hotspot. This reports Wi-Fi status but does not enable direct device-to-cloud uploads.</li>
               <li>Connect the phone to AirWatch over Bluetooth, with internet available on the phone.</li>
               <li>Check Supabase's <code>airwatch_readings</code> table, then confirm the website shows that account's readings.</li>
             </ol>

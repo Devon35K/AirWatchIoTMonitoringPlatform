@@ -2,15 +2,15 @@
 
 ## Current workspace status (2026-11-22)
 
-The firmware now uses BLE only for phone communication. Its Arduino compile, connection to the APK, and all physical tests remain unverified. Verify the source GPIO map against actual hardware before power-up. See the firmware/protocol/test docs linked below.
+The firmware uses BLE for phone communication and can join a 2.4 GHz Wi-Fi network configured from the APK. Its Arduino compile and physical Wi-Fi tests remain unverified. Verify the source GPIO map against actual hardware before power-up. See the firmware/protocol/test docs linked below.
 
-See [`firmware/README.md`](firmware/README.md) for the BLE UUIDs and build instructions. The Android app scans/connects and receives status notifications; Wi-Fi, HTTP, and LittleFS are not used by the device.
+See [`firmware/README.md`](firmware/README.md) for the BLE UUIDs, Wi-Fi provisioning, and build instructions. The Android app scans/connects and receives status notifications. The ESP32 uses Wi-Fi station mode only; it has no HTTP endpoint, direct telemetry upload, or LittleFS dashboard.
 
 ## App and hosting
 
-- **Android APK:** connects directly to the ESP32 over BLE; the phone and device do not need a router or internet connection.
+- **Android APK:** connects directly to the ESP32 over BLE. In APK Settings, enter a 2.4 GHz router or phone-hotspot SSID/password; the ESP32 saves them and reports Wi-Fi connection status.
 - **Web / Render:** `render.yaml` deploys a public AirWatch product page with device information and APK downloads, plus sidebar navigation to the monitoring dashboard.
-- **Private cloud sync:** when configured with Supabase, the signed-in APK forwards valid BLE readings over the phone's internet connection. The signed-in website reads the same account's private history. The ESP32 remains BLE-only.
+- **Private cloud sync:** when configured with Supabase, the signed-in APK forwards valid BLE readings over the phone's internet connection. The signed-in website reads the same account's private history. Wi-Fi setup does not yet make the ESP32 upload readings directly; the phone must remain nearby, connected over BLE, and online.
 - **APK download:** the public landing page and sidebar link to `public/downloads/airwatch.apk`.
 
 Render static-site setup follows its [Static Sites documentation](https://render.com/docs/static-sites). The dashboard is a single-page app served from `/`.
@@ -36,9 +36,9 @@ Without Supabase environment variables, the browser dashboard and APK download s
 
 ## Android APK
 
-The Android app wraps the dashboard with Capacitor and its BLE plugin. Install Android Studio with an Android SDK, enable Bluetooth on the phone, then run `npm run build:apk` on Windows. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Grant Bluetooth permissions and use the app to scan/connect to the advertised `AirWatch-XXXX` device. If Supabase is configured, sign in with the account used on the website to enable private cloud uploads.
+The Android app wraps the dashboard with Capacitor and its BLE plugin. Install Android Studio with an Android SDK, enable Bluetooth on the phone, then run `npm run build:apk` on Windows. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Grant Bluetooth permissions and connect to the advertised `AirWatch-XXXX` device. In **Settings → ESP32 Wi-Fi connection**, enter the 2.4 GHz SSID and password for a router or phone hotspot. The Wi-Fi credentials are sent over unencrypted prototype BLE, so use only a trusted test network. If Supabase is configured, sign in with the account used on the website to enable phone-relayed cloud uploads.
 
-**ESP32-S3 indoor CO₂, temperature and humidity monitor with a local React dashboard, display, and alarms.**
+**ESP32-S3 indoor CO₂, temperature and humidity monitor with a React dashboard, display, alarms, BLE and optional Wi-Fi station connectivity.**
 
 > **Project status:** Prototype / hardware verification required. The public repository contains an ESP32-S3 Arduino sketch and React/Vite dashboard. A previous repository README reports software compilation but no physical flash or hardware test. This document does **not** claim that physical testing or true cloud telemetry has been completed.
 
@@ -58,11 +58,12 @@ AirWatch is an IoT-based prototype developed for the University of Southeastern 
 | Temperature-responsive fan | Auto/on/off; 30°C on / 28°C off defaults | Hardware test required |
 | CO₂ alarm hysteresis | 2000 ppm on / 1800 ppm off defaults | Hardware test required |
 | Visual indicator | WS2812B NeoPixel | Verify physical LED count |
-| Phone connection | BLE advertisement, GATT status notifications and control writes | BLE/hardware test required |
+| Phone connection | BLE advertisement, GATT status notifications, controls, and Wi-Fi provisioning | BLE/Wi-Fi hardware test required |
 | Dashboard | React/Vite Android APK; browser/Render build is UI-only | APK build and device test required |
 | Controls | BLE fan, mute and theme commands | BLE/hardware test required |
 | History | APK builds an in-memory chart from received BLE notifications | Device integration test required |
-| Cloud / internet remote monitoring | Not implemented; phone must be nearby and connected over BLE | Not implemented |
+| ESP32 Wi-Fi | APK provisions a 2.4 GHz SSID/password over BLE; firmware reports connection and IP | Hardware test required |
+| Cloud / internet remote monitoring | APK relays readings to Supabase; the phone must be nearby, BLE-connected, and online | Cloud/APK test required |
 | Rechargeable battery | Proposed 18650 + TP4056 + MT3608 | Electrical-safety verification required |
 
 ## System architecture
@@ -72,13 +73,14 @@ flowchart LR
   S[SCD41 sensor] -->|I2C| E[ESP32-S3 firmware]
   E --> D[ILI9341 TFT + touch]
   E --> B[Buzzer, fan, status LED]
-  E -->|BLE GATT JSON notifications| A[Android APK]
+  E -->|BLE GATT JSON notifications + Wi-Fi credentials| A[Android APK]
+  E -->|Optional Wi-Fi station connection; no telemetry upload yet| R[Router or phone hotspot]
   A --> UI[React / Capacitor dashboard]
   UI -->|BLE control writes| E
   E --> H[RAM history]
 ```
 
-The APK communicates directly with the device over BLE. The browser and Render site do not connect to device telemetry; there is no Wi-Fi or HTTP device endpoint in the current firmware.
+The APK communicates with the device over BLE and can provision its Wi-Fi credentials. The firmware can join a router or phone hotspot, but does not yet send telemetry to the cloud directly. Supabase cloud sync still uses the phone as the relay; the browser reads the account's private cloud history.
 
 ## Repository layout
 

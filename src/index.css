@@ -86,6 +86,27 @@
     color: var(--muted);
     font-size: 13px;
   }
+  .wifi-form-error {
+    color: var(--red) !important;
+  }
+  .wifi-provision-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .wifi-security-warning {
+    margin: 14px 0 0;
+    padding: 11px 12px;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-radius: 9px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+  }
 
   .cloud-auth-page {
     min-height: 100vh;

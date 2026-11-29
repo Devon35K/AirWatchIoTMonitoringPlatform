@@ -2,7 +2,7 @@
 
 ## Transport
 
-The ESP32 firmware communicates with the Android APK over Bluetooth Low Energy (BLE) only. It does not expose a Wi-Fi AP/STA connection, HTTP API, or LittleFS dashboard. The service and characteristic UUIDs must match between the sketch and `android/app/src/main/java/com/devon35k/airwatch/AirWatchBluetoothPlugin.java`.
+The ESP32 communicates with the Android APK over Bluetooth Low Energy (BLE). The APK can provision a 2.4 GHz Wi-Fi station SSID/password through the control characteristic; the firmware stores them in Preferences and joins a router or phone hotspot. Wi-Fi currently reports connection status only: the APK remains the cloud telemetry relay, and the ESP32 does not post readings directly. No device HTTP API or LittleFS dashboard is provided. The service and characteristic UUIDs must match between the sketch and `android/app/src/main/java/com/devon35k/airwatch/AirWatchBluetoothPlugin.java`.
 
 | Purpose | UUID | Properties |
 |---|---|---|
@@ -28,7 +28,7 @@ The status characteristic contains one complete UTF-8 JSON object with the field
 | `fanOn`, `muted`, `alarmActive`, `systemOn` | boolean | Output and device state |
 | `fanMode` | `auto`, `on`, or `off` | Requested fan mode |
 | `uptimeSeconds`, `lastReadingUptime`, `lastReadingEpoch` | finite number | Uptime in seconds, sample uptime in milliseconds, and UTC epoch of the latest sample (zero until phone sync) |
-| `wifi` | object | Compatibility-only: all fields empty and `connected` is false |
+| `wifi` | object | Wi-Fi station status; `connected`, configured `ssid`, and `ip`; `apSSID` and `apIP` are empty |
 
 When no usable reading is available, `valid` is false, numeric readings are zero placeholders, and `quality` is `WAITING`. The frontend must not show those placeholders as measurements. The Android app builds its in-memory chart history from notifications; firmware samples and app history are not durable across restarts or app-data removal.
 
@@ -52,6 +52,14 @@ Write a UTF-8 JSON object to the control characteristic:
 {"unixTime":1795363200}
 ```
 
-The APK sends the phone's UTC epoch seconds after connecting. The firmware uses it to set the clock and displays Philippine Standard Time (UTC+8). Supported values are `fanMode: auto|on|off`, `muted: true|false`, `displayTheme: light|dark`, and `unixTime` from 2023 through 2100. Invalid or empty commands are rejected by firmware. After a successful write, the device notifies the updated status. Theme selection is saved in NVS; fan mode and mute state return to their defaults after reboot.
+Configure Wi-Fi from **APK Settings → ESP32 Wi-Fi connection**:
 
-BLE access is not paired or authenticated in this prototype. A nearby BLE client may read device status and send controls; use the device only in a trusted environment.
+```json
+{"wifiSSID":"AirWatchLab","wifiPassword":"your-network-password"}
+```
+
+SSID length is 1–32 UTF-8 bytes. Password may be empty for an open network, 8–63 printable ASCII characters, or a 64-character hexadecimal PSK. The APK fragments larger BLE control writes for phones using the default ATT MTU. The ESP32 stores the network name/password in Preferences and retries joining after disconnects/restarts. Use a 2.4 GHz network; 5 GHz-only networks are not supported.
+
+The APK sends the phone's UTC epoch seconds after connecting. The firmware uses it to set the clock and displays Philippine Standard Time (UTC+8). Supported values are `fanMode: auto|on|off`, `muted: true|false`, `displayTheme: light|dark`, `unixTime` from 2023 through 2100, and the paired Wi-Fi fields above. Invalid or empty commands are rejected by firmware. After a successful write, the device notifies the updated status. Theme selection is saved in NVS; fan mode and mute state return to their defaults after reboot.
+
+BLE access is not paired, encrypted, or authenticated in this prototype. A nearby BLE client may read device status, send controls, or capture provisioned Wi-Fi credentials. Credentials are stored in device flash. Use only a trusted test network until BLE security and credential protection are implemented. The ESP32 does not currently upload readings directly; cloud sync still requires the signed-in APK connected to BLE and the internet.

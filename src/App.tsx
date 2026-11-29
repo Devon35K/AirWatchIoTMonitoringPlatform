@@ -1159,13 +1159,108 @@ function SettingsPage() {
   const [darkAuto, setDarkAuto] = useState(false),
     [sounds, setSounds] = useState(true),
     [alerts, setAlerts] = useState(true);
+  const { status, bluetoothConnected } = useAirWatch();
+  const [wifiSSID, setWifiSSID] = useState("");
+  const [wifiPassword, setWifiPassword] = useState("");
+  const [wifiPending, setWifiPending] = useState(false);
+  const [wifiMessage, setWifiMessage] = useState("");
+  const [wifiError, setWifiError] = useState("");
+  const submitWifi = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setWifiMessage("");
+    setWifiError("");
+    if (!Capacitor.isNativePlatform()) {
+      setWifiError("Wi-Fi setup is available in the Android APK.");
+      return;
+    }
+    if (!bluetoothConnected) {
+      setWifiError("Connect to the AirWatch device over Bluetooth first.");
+      return;
+    }
+    const ssidLength = new TextEncoder().encode(wifiSSID).length;
+    const passwordBytes = new TextEncoder().encode(wifiPassword);
+    const passwordIsHexKey = /^[0-9a-fA-F]{64}$/.test(wifiPassword);
+    const passwordIsPassphrase =
+      passwordBytes.length >= 8 &&
+      passwordBytes.length <= 63 &&
+      passwordBytes.every((byte) => byte >= 0x20 && byte <= 0x7e);
+    if (ssidLength < 1 || ssidLength > 32) {
+      setWifiError("The Wi-Fi name must be between 1 and 32 UTF-8 bytes.");
+      return;
+    }
+    if (wifiPassword.length > 0 && !passwordIsPassphrase && !passwordIsHexKey) {
+      setWifiError("Use a blank password for an open network, an 8–63 character printable password, or a 64-character hexadecimal key.");
+      return;
+    }
+    setWifiPending(true);
+    try {
+      await bluetooth.setControl({ wifiSSID, wifiPassword });
+      setWifiPassword("");
+      setWifiMessage("Wi-Fi settings sent. Check the connection status below in a few seconds.");
+    } catch (error) {
+      setWifiError(error instanceof Error ? error.message : "Could not send Wi-Fi settings to the ESP32.");
+    } finally {
+      setWifiPending(false);
+    }
+  };
   return (
     <div className="page-stack">
       <PageHeading
         eyebrow="Preferences"
         title="Settings"
-        description="Personalize monitoring behavior and display preferences."
+        description="Configure the device network and personalize display preferences."
       />
+      <section className="panel settings-card">
+        <h2>ESP32 Wi-Fi connection</h2>
+        <p>Enter a 2.4 GHz router or phone-hotspot network. The ESP32 remembers these settings and reconnects after restart.</p>
+        <div className="wifi-provision-status">
+          <StatusDot
+            online={!!status?.wifi.connected}
+            label={status?.wifi.connected ? "ESP32 Wi-Fi connected" : "ESP32 Wi-Fi not connected"}
+          />
+          {status?.wifi.ssid && (
+            <span>{status.wifi.ssid}{status.wifi.connected && status.wifi.ip ? ` · ${status.wifi.ip}` : ""}</span>
+          )}
+        </div>
+        <form className="wifi-form" onSubmit={(event) => void submitWifi(event)}>
+          <label>
+            Network name (SSID)
+            <input
+              autoComplete="off"
+              maxLength={32}
+              required
+              value={wifiSSID}
+              onChange={(event) => setWifiSSID(event.target.value)}
+              disabled={wifiPending}
+            />
+          </label>
+          <label>
+            Password (leave blank for an open network)
+            <input
+              type="password"
+              autoComplete="new-password"
+              maxLength={64}
+              value={wifiPassword}
+              onChange={(event) => setWifiPassword(event.target.value)}
+              disabled={wifiPending}
+            />
+          </label>
+          <button
+            className="secondary-btn"
+            type="submit"
+            disabled={wifiPending || !Capacitor.isNativePlatform() || !bluetoothConnected}
+          >
+            {wifiPending ? "Sending…" : "Send Wi-Fi settings to ESP32"}
+          </button>
+          {!Capacitor.isNativePlatform() && <p role="status">Open this page in the Android APK to configure device Wi-Fi.</p>}
+          {Capacitor.isNativePlatform() && !bluetoothConnected && <p role="status">Connect to AirWatch over Bluetooth before setting Wi-Fi.</p>}
+          {wifiMessage && <p role="status">{wifiMessage}</p>}
+          {wifiError && <p className="wifi-form-error" role="alert">{wifiError}</p>}
+        </form>
+        <p className="wifi-security-warning">
+          This prototype sends Wi-Fi credentials over unencrypted Bluetooth and stores them on the ESP32. Use only a trusted test network. This setting does not enable direct cloud uploads; the APK remains the cloud relay.
+        </p>
+      </section>
       <section className="panel settings-card">
         <h2>General preferences</h2>
         <SettingRow

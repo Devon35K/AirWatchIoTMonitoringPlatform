@@ -1,6 +1,6 @@
 # AirWatch ESP32-S3 firmware
 
-The firmware uses **Bluetooth Low Energy only** for phone communication. It does not start Wi-Fi, host an HTTP API, or serve the dashboard from LittleFS. The Android APK scans for `AirWatch-XXXX`, connects, subscribes to JSON status notifications, writes fan/mute/theme commands, and synchronizes the device clock over BLE. Firmware and physical wiring have not yet been verified on hardware.
+The firmware uses Bluetooth Low Energy (BLE) for phone communication and can join a 2.4 GHz Wi-Fi network. The Android APK scans for `AirWatch-XXXX`, connects, subscribes to JSON status notifications, writes fan/mute/theme and Wi-Fi setup commands, and synchronizes the device clock over BLE. Wi-Fi currently provides network connectivity/status only; the ESP32 does not upload telemetry directly. The signed-in APK remains the cloud relay. Firmware and physical wiring have not yet been fully verified on hardware.
 
 ## BLE protocol
 
@@ -12,7 +12,13 @@ The firmware uses **Bluetooth Low Energy only** for phone communication. It does
 
 The status characteristic sends the app's documented JSON status shape every two seconds, with new readings sampled every two seconds. Notifications use short indexed fragments so the full JSON transfers even when the phone negotiates the default BLE MTU. The Android plugin reassembles the fragments before passing JSON to the app. History is collected by the app from received live readings; it is not stored on the phone after app data is cleared. Control writes accept `{"fanMode":"auto"}`, `{"muted":true}`, `{"displayTheme":"dark"}`, and `{"unixTime":<UTC epoch seconds>}` (plus supported values). The APK syncs the phone time after connecting; the TFT displays Philippine Standard Time (UTC+8). Theme changes persist in NVS. Bluetooth commands do not use an access key or pairing; keep the device in a trusted, nearby environment.
 
-The JSON retains an empty `wifi` object for compatibility with the current app status contract. All values in it are empty/false. `lastReadingEpoch` is zero until the phone sets the device clock over BLE.
+The `wifi` status reports whether the ESP32 is connected as a Wi-Fi station, its configured SSID, and its local IP address. `apSSID` and `apIP` remain empty. Wi-Fi is optional; BLE continues to provide sensor data and controls. `lastReadingEpoch` is zero until the phone sets the device clock over BLE.
+
+## Wi-Fi setup from the APK
+
+In the Android APK, open **Settings → ESP32 Wi-Fi connection**, enter the SSID and password of a 2.4 GHz router or phone hotspot, and tap **Send Wi-Fi settings to ESP32**. The ESP32 stores the values in Preferences and retries the connection after restarts or disconnects. The app fragments long control writes so setup works with phones that retain the default BLE MTU. Leave the password blank only for an open network.
+
+The current BLE implementation is not paired, encrypted, or authenticated. Wi-Fi credentials can be observed by a nearby BLE client and are stored in device flash. Use a trusted test network only until BLE security and credential protection are added. Setting Wi-Fi does not change the cloud route: the phone still needs internet and an active BLE connection to relay readings to Supabase.
 
 The supplied JPEG logo is embedded in the sketch as a compact 64×64 monochrome bitmap and drawn on the TFT header and startup screen. No JPEG decoder or filesystem asset is required.
 
@@ -44,6 +50,6 @@ Confirm the installed ESP32 core offers the specified board-menu options. This i
 
 The local control indicators retain their defaults: automatic fan on at 30°C and off at 28°C; CO₂ buzzer on at 2000 ppm and clear at or below 1800 ppm. These are project ventilation indicators, not universal exposure or medical limits. Muting silences the buzzer but leaves visible CO₂ and LED indicators active.
 
-Build the Android APK from the project root using `npm run build:apk`; install it on a BLE-capable Android phone, grant requested Bluetooth permissions, enable Bluetooth, and open the app. Use the TFT Bluetooth page for scan/connect guidance. No router, AP, internet connection, or LittleFS upload is part of device communication.
+Build the Android APK from the project root using `npm run build:apk`; install it on a BLE-capable Android phone, grant requested Bluetooth permissions, enable Bluetooth, and open the app. Use the TFT Bluetooth page for scan/connect guidance. Wi-Fi setup is optional and is configured from the APK's Settings page. No device HTTP API or LittleFS upload is part of this firmware.
 
 For the complete BLE contract and hardware verification steps, see [`../Docs/API.md`](../Docs/API.md) and [`../Docs/TEST_PLAN.md`](../Docs/TEST_PLAN.md).

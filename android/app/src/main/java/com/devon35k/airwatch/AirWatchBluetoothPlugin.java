@@ -26,7 +26,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @CapacitorPlugin(name = "AirWatchBluetooth")
@@ -47,6 +49,10 @@ public class AirWatchBluetoothPlugin extends Plugin {
     private PluginCall pendingConnectCall;
     private JSObject pendingConnected;
     private PluginCall pendingControlCall;
+    private List<byte[]> pendingControlChunks;
+    private int pendingControlChunkIndex;
+    private volatile int negotiatedMtu = 23;
+    private int controlSequence;
     private final StringBuilder statusFragments = new StringBuilder();
     private int fragmentSequence = -1;
     private int fragmentCount;
@@ -208,6 +214,7 @@ public class AirWatchBluetoothPlugin extends Plugin {
             pendingConnected = null;
         }
         if (gatt != null) gatt.close();
+        negotiatedMtu = 23;
         pendingConnectCall = call;
         gatt = device.connectGatt(getContext(), false, new BluetoothGattCallback() {
             @Override
@@ -226,6 +233,7 @@ public class AirWatchBluetoothPlugin extends Plugin {
                     if (pendingControlCall != null) {
                         pendingControlCall.reject("AirWatch Bluetooth connection was lost");
                         pendingControlCall = null;
+                        pendingControlChunks = null;
                     }
                     JSObject disconnected = new JSObject();
                     disconnected.put("reason", "Bluetooth device disconnected");
@@ -263,6 +271,7 @@ public class AirWatchBluetoothPlugin extends Plugin {
 
             @Override
             public void onMtuChanged(BluetoothGatt bluetoothGatt, int mtu, int status) {
+                if (status == BluetoothGatt.GATT_SUCCESS && mtu >= 23) negotiatedMtu = mtu;
                 enableStatusNotifications(bluetoothGatt);
             }
 
@@ -322,9 +331,20 @@ public class AirWatchBluetoothPlugin extends Plugin {
             @Override
             public void onCharacteristicWrite(BluetoothGatt bluetoothGatt, BluetoothGattCharacteristic characteristic, int status) {
                 if (characteristic == controlCharacteristic && pendingControlCall != null) {
-                    if (status == BluetoothGatt.GATT_SUCCESS) pendingControlCall.resolve();
-                    else pendingControlCall.reject("AirWatch did not accept the Bluetooth command");
-                    pendingControlCall = null;
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        rejectPendingControl("AirWatch did not accept the Bluetooth command");
+                    } else {
+                        pendingControlChunkIndex++;
+                        if (pendingControlChunks != null && pendingControlChunkIndex < pendingControlChunks.size()) {
+                            if (!writePendingControlChunk()) rejectPendingControl("Could not continue sending the AirWatch command");
+                        } else {
+                            PluginCall completedCall = pendingControlCall;
+                            pendingControlCall = null;
+                            pendingControlChunks = null;
+                            pendingControlChunkIndex = 0;
+                            completedCall.resolve();
+                        }
+                    }
                 }
             }
         });
@@ -428,6 +448,47 @@ public class AirWatchBluetoothPlugin extends Plugin {
         nextFragment = 0;
     }
 
+    private List<byte[]> createControlChunks(byte[] value) {
+        int maxPayload = Math.max(20, negotiatedMtu - 3);
+        if (value.length > 512) throw new IllegalArgumentException("AirWatch command is too large");
+        List<byte[]> chunks = new ArrayList<>();
+        if (value.length <= maxPayload) {
+            chunks.add(value);
+            return chunks;
+        }
+
+        int chunkDataSize = maxPayload - 9;
+        if (chunkDataSize < 1) throw new IllegalArgumentException("Bluetooth packet size is too small");
+        int count = (value.length + chunkDataSize - 1) / chunkDataSize;
+        if (count > 255) throw new IllegalArgumentException("AirWatch command is too large");
+        int sequence = controlSequence++ & 0xff;
+        for (int index = 0; index < count; index++) {
+            int start = index * chunkDataSize;
+            int end = Math.min(value.length, start + chunkDataSize);
+            byte[] header = String.format(Locale.US, "C:%02X%02X%02X:", sequence, index, count)
+                .getBytes(StandardCharsets.US_ASCII);
+            byte[] chunk = Arrays.copyOf(header, header.length + end - start);
+            System.arraycopy(value, start, chunk, header.length, end - start);
+            chunks.add(chunk);
+        }
+        return chunks;
+    }
+
+    private boolean writePendingControlChunk() {
+        if (gatt == null || controlCharacteristic == null || pendingControlChunks == null
+            || pendingControlChunkIndex >= pendingControlChunks.size()) return false;
+        controlCharacteristic.setValue(pendingControlChunks.get(pendingControlChunkIndex));
+        return gatt.writeCharacteristic(controlCharacteristic);
+    }
+
+    private void rejectPendingControl(String message) {
+        PluginCall failedCall = pendingControlCall;
+        pendingControlCall = null;
+        pendingControlChunks = null;
+        pendingControlChunkIndex = 0;
+        if (failedCall != null) failedCall.reject(message);
+    }
+
     @PluginMethod
     public void getStatus(PluginCall call) {
         if (gatt == null || statusCharacteristic == null) {
@@ -453,9 +514,16 @@ public class AirWatchBluetoothPlugin extends Plugin {
             call.reject("Bluetooth command is empty");
             return;
         }
-        controlCharacteristic.setValue(json.getBytes(StandardCharsets.UTF_8));
+        try {
+            pendingControlChunks = createControlChunks(json.getBytes(StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException error) {
+            call.reject(error.getMessage());
+            return;
+        }
+        pendingControlChunkIndex = 0;
         pendingControlCall = call;
-        if (!gatt.writeCharacteristic(controlCharacteristic)) {
+        if (!writePendingControlChunk()) {
+            pendingControlChunks = null;
             pendingControlCall = null;
             call.reject("Could not send AirWatch command over Bluetooth");
         }
@@ -470,6 +538,7 @@ public class AirWatchBluetoothPlugin extends Plugin {
         }
         statusCharacteristic = null;
         controlCharacteristic = null;
+        pendingControlChunks = null;
         call.resolve();
     }
 
