@@ -81,6 +81,7 @@ To configure device Wi-Fi, connect to AirWatch over BLE in the APK, open **Setti
 
 ## Troubleshooting
 
+- **Render reports `Cannot find native binding` for Rolldown:** make sure the latest `render.yaml` is deployed. Its build command uses `pnpm install --frozen-lockfile` and `pnpm-lock.yaml`, which includes the Linux binding; then trigger a new deploy.
 - **`ERR_PNPM_OUTDATED_LOCKFILE`:** update and push `pnpm-lock.yaml` whenever `package.json` dependencies change. Render must receive both files.
 - **APK download returns 404:** confirm `public/downloads/airwatch.apk` is committed to the deployed branch, then redeploy.
 - **Website still says cloud is not configured:** check both Render environment variable names and values, save, and wait for a fresh build.
