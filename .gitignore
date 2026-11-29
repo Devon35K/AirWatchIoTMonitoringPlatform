@@ -13,6 +13,7 @@ logs/
 *.log
 .claude-replay.*
 .tmp-*
+/firmware/cloud_secrets.h
 /.figma/design-context/
 
 # Platform-managed agentplat state, not project source. In the

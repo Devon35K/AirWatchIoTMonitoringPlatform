@@ -19,8 +19,8 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
 
       <div className="guide-callout">
         <b>There are three parts:</b> Render hosts the website and upload API; Supabase stores
-        public readings. The ESP32 sends data to the APK over Bluetooth, and the phone relays it
-        over the internet.
+        public readings and activity. The ESP32 can upload directly over Wi-Fi; the APK also
+        relays readings over Bluetooth as a fallback.
       </div>
 
       <div className="guide-steps">
@@ -31,6 +31,7 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
             <ol>
               <li>Create a project at <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">supabase.com/dashboard</a>.</li>
               <li>Open <b>SQL Editor → New query</b> and run the project's <a href="https://github.com/Devon35K/AirWatchIoTMonitoringPlatform/blob/main/supabase/schema.sql" target="_blank" rel="noreferrer">schema.sql</a> once.</li>
+              <li>Run <code>supabase/cloud-history-migration.sql</code> to create cloud activity tables and idempotent reading uploads.</li>
               <li>In <b>Table Editor</b>, confirm that <code>airwatch_readings</code> exists. The Render API writes readings; dashboard visitors can view them.</li>
             </ol>
             <p className="guide-note">If the table already exists, run <code>supabase/public-dashboard-migration.sql</code> too.</p>
@@ -93,9 +94,9 @@ Copy-Item android\\app\\build\\outputs\\apk\\debug\\app-debug.apk public\\downlo
             <ol>
               <li>Open the public Render dashboard; no account is required to view readings.</li>
               <li>Install the APK. No account page is required; it connects over BLE and uploads valid readings about every 30 seconds when online.</li>
-              <li>Optionally, open APK Settings and configure the ESP32 for a 2.4 GHz router or phone hotspot. This reports Wi-Fi status but does not enable direct device-to-cloud uploads.</li>
-              <li>Keep the phone connected to AirWatch over Bluetooth and connected to the internet.</li>
-              <li>Check Supabase's <code>airwatch_readings</code> table, then confirm the website shows the new public readings.</li>
+              <li>Copy <code>firmware/cloud_secrets.example.h</code> to <code>firmware/cloud_secrets.h</code>, set the Render API URL and device token, then compile and flash the firmware.</li>
+              <li>Configure the ESP32 Wi-Fi from APK Settings. The ESP32 uploads readings directly while online; the phone relay is an optional fallback.</li>
+              <li>Check Supabase's readings and activity tables, then confirm the website's Historical measurements page shows readings and device activity.</li>
             </ol>
           </div>
         </section>

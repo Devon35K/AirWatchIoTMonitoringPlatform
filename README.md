@@ -1,204 +1,274 @@
-# AirWatch — IoT Indoor Air Quality Monitoring Platform
+# AirWatch — Wireless Indoor Air Monitoring
 
-## Current workspace status (2026-11-22)
+AirWatch is an IoT indoor air-quality monitoring project built around an ESP32-S3 and a Sensirion SCD41 sensor. It reports carbon dioxide (CO₂), temperature, and relative humidity through a TFT interface, Bluetooth Low Energy, an Android app, and an optional cloud dashboard.
 
-The firmware uses BLE for phone communication and can join a 2.4 GHz Wi-Fi network configured from the APK. Its Arduino compile and physical Wi-Fi tests remain unverified. Verify the source GPIO map against actual hardware before power-up. See the firmware/protocol/test docs linked below.
+The project is a university prototype for *Wireless Air Tracking & CO₂ Handling — An IoT-Based Indoor Air Quality and Safety Monitoring Device*. It is not a certified medical or safety device.
 
-See [`firmware/README.md`](firmware/README.md) for the BLE UUIDs, Wi-Fi provisioning, and build instructions. The Android app scans/connects and receives status notifications. The ESP32 uses Wi-Fi station mode only; it has no HTTP endpoint, direct telemetry upload, or LittleFS dashboard.
+## What the system does
 
-## App and hosting
+- Measures CO₂, temperature, and relative humidity with an SCD41 sensor.
+- Displays live readings and status on a local ILI9341 TFT.
+- Controls an automatic or manual fan, mute state, display theme, and local alarms.
+- Connects an Android device to the ESP32-S3 over BLE.
+- Stores recent readings and device activity on the phone.
+- Optionally uploads readings directly from the ESP32 or through the Android app to Render and Supabase.
+- Provides a public web dashboard and APK download.
 
-- **Android APK:** connects directly to the ESP32 over BLE. In APK Settings, enter a 2.4 GHz router or phone-hotspot SSID/password; the ESP32 saves them and reports Wi-Fi connection status.
-- **Web / Render:** `render.yaml` deploys a public AirWatch product page with device information and APK downloads, plus sidebar navigation to the monitoring dashboard.
-- **Public cloud sync:** the APK forwards valid BLE readings through the phone to the Render API, which stores them in Supabase. The website shows the latest public readings without requiring an account. Wi-Fi setup does not make the ESP32 upload readings directly; the phone must remain nearby, BLE-connected, and online.
-- **APK download:** the public landing page and sidebar link to `public/downloads/airwatch.apk`.
+CO₂ readings are ventilation indicators. This system does not measure PM2.5, VOCs, carbon monoxide, smoke, or all indoor pollutants, and its threshold bands must not be treated as universal exposure or medical limits.
 
-Render serves the dashboard as a static site and runs the ingestion API as a separate Node web service.
+## Project status
 
-For the full step-by-step Render, Supabase, and APK workflow, see the [AirWatch Deployment Guide](Docs/DEPLOYMENT_GUIDE.md). The website also has a public **Deployment Guide** page in its sidebar.
+The web app, Android wrapper, BLE contract, API, cloud ingestion, and firmware source are implemented. Some hardware and integration work remains unverified:
 
-### Configure public cloud sync
+| Area | Status |
+|---|---|
+| React/Vite and TypeScript dashboard | Implemented |
+| Android/Capacitor BLE app | Implemented; needs final device testing |
+| BLE discovery and notification code | Phone scan/notification behavior observed; full controls require hardware verification |
+| SCD41, TFT, touch, fan, buzzer, and NeoPixel | Firmware code present; physical testing required |
+| ESP32 Wi-Fi provisioning and direct HTTPS upload | Implemented; compile and network tests required |
+| Render API and Supabase storage | Implemented; deployment credentials and end-to-end testing required |
 
-1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in its SQL Editor. If the table already exists, run [`supabase/public-dashboard-migration.sql`](supabase/public-dashboard-migration.sql).
-2. In Render, add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `AIRWATCH_DEVICE_TOKEN` to the API service environment. Generate a long random token and use the same value in the APK's local `.env`. Keep the service-role key only on Render.
-3. Copy `.env.example` to `.env` for APK builds. Set `VITE_AIRWATCH_CLOUD_API_URL` to the Render API URL and set `VITE_AIRWATCH_DEVICE_TOKEN` to the same device token.
-4. Build and install the APK. It connects over BLE and uploads valid readings about every 30 seconds while the phone is online. The website reads the latest 360 records without requiring an account.
-5. To publish an APK download, build the APK and copy it to `public/downloads/airwatch.apk`, then rebuild/redeploy the website:
-
-   ```powershell
-   npm run build:apk
-   New-Item -ItemType Directory -Force public/downloads
-   Copy-Item android/app/build/outputs/apk/debug/app-debug.apk public/downloads/airwatch.apk -Force
-   npm run build
-   ```
-
-Sensor readings are public to anyone who can access the dashboard. The APK contains the device upload token, so a determined person could extract it; use a unique token, keep the server-side service-role key out of the APK, and rotate the device token if the APK is shared widely.
-
-## Android APK
-
-The Android app wraps the dashboard with Capacitor and its BLE plugin. Install Android Studio with an Android SDK, enable Bluetooth on the phone, then run `npm run build:apk` on Windows. The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. Grant Bluetooth permissions and connect to the advertised `AirWatch-XXXX` device. In **Settings → ESP32 Wi-Fi connection**, enter the 2.4 GHz SSID and password for a router or phone hotspot. The Wi-Fi credentials are sent over unencrypted prototype BLE, so use only a trusted test network. If Supabase is configured, sign in with the account used on the website to enable phone-relayed cloud uploads.
-
-**ESP32-S3 indoor CO₂, temperature and humidity monitor with a React dashboard, display, alarms, BLE and optional Wi-Fi station connectivity.**
-
-> **Project status:** Prototype / hardware verification required. The public repository contains an ESP32-S3 Arduino sketch and React/Vite dashboard. A previous repository README reports software compilation but no physical flash or hardware test. This document does **not** claim that physical testing or true cloud telemetry has been completed.
-
-## Overview
-
-AirWatch is an IoT-based prototype developed for the University of Southeastern Philippines ICE 311 Professional Elective 1 project, *Wireless Air Tracking & CO₂ Handling — An IoT-Based Indoor Air Quality and Safety Monitoring Device*. It aims to make indoor ventilation conditions more observable in classrooms, offices and study rooms using an SCD41 sensor. The device displays current sensor readings locally, produces alerts at configured thresholds, and transfers live readings and controls to the Android APK over BLE.
-
-**AirWatch reports CO₂, temperature and relative humidity only.** It does not directly measure PM2.5, VOCs, carbon monoxide, smoke, or all indoor air pollutants. CO₂ thresholds are ventilation indicators and should not be presented as universal medical safety limits.
-
-## Features and status
-
-| Capability | Repository implementation / intended behavior | Verification |
-|---|---|---|
-| CO₂, temperature, relative humidity | SCD41 over I²C | Hardware test required |
-| Landscape TFT | ILI9341 320×240 via SPI, XPT2046 touch | Hardware test required |
-| CO₂ audible warning | Active buzzer through switched driver | Hardware test required |
-| Temperature-responsive fan | Auto/on/off; 30°C on / 28°C off defaults | Hardware test required |
-| CO₂ alarm hysteresis | 2000 ppm on / 1800 ppm off defaults | Hardware test required |
-| Visual indicator | WS2812B NeoPixel | Verify physical LED count |
-| Phone connection | BLE advertisement, GATT status notifications, controls, and Wi-Fi provisioning | BLE/Wi-Fi hardware test required |
-| Dashboard | React/Vite Android APK; browser/Render build is UI-only | APK build and device test required |
-| Controls | BLE fan, mute and theme commands | BLE/hardware test required |
-| History | APK builds an in-memory chart from received BLE notifications | Device integration test required |
-| ESP32 Wi-Fi | APK provisions a 2.4 GHz SSID/password over BLE; firmware reports connection and IP | Hardware test required |
-| Cloud / internet remote monitoring | APK relays readings to Supabase; the phone must be nearby, BLE-connected, and online | Cloud/APK test required |
-| Rechargeable battery | Proposed 18650 + TP4056 + MT3608 | Electrical-safety verification required |
+See [Docs/TEST_PLAN.md](Docs/TEST_PLAN.md) for the verification matrix and [firmware/README.md](firmware/README.md) for the current firmware limitations.
 
 ## System architecture
 
 ```mermaid
 flowchart LR
-  S[SCD41 sensor] -->|I2C| E[ESP32-S3 firmware]
-  E --> D[ILI9341 TFT + touch]
-  E --> B[Buzzer, fan, status LED]
-  E -->|BLE GATT JSON notifications + Wi-Fi credentials| A[Android APK]
-  E -->|Optional Wi-Fi station connection; no telemetry upload yet| R[Router or phone hotspot]
-  A --> UI[React / Capacitor dashboard]
-  UI -->|BLE control writes| E
-  E --> H[RAM history]
+    S[SCD41 sensor] -->|I2C| E[ESP32-S3 firmware]
+    E -->|SPI| D[ILI9341 TFT]
+    E --> B[Fan, buzzer, LED, buttons]
+    E -->|BLE status and controls| A[Android app]
+    A -->|Local history| L[(Phone storage)]
+    E -->|Optional direct HTTPS| R[Render API]
+    A -->|Fallback history sync| R
+    R --> DB[(Supabase)]
+    DB --> W[Web dashboard]
 ```
 
-The APK communicates with the device over BLE and can provision its Wi-Fi credentials. The firmware can join a router or phone hotspot, but does not yet send telemetry to the cloud directly. Supabase cloud sync still uses the phone as the relay; the browser reads the account's private cloud history.
+The Android app is the primary nearby BLE client. If cloud sync is configured, the phone saves readings, Bluetooth sessions, and power events locally and uploads batches. The ESP32 can instead upload valid readings directly over Wi-Fi.
+
+## Features
+
+### Dashboard
+
+- Overview cards for CO₂, temperature, humidity, and device status.
+- Live monitoring charts and cloud/live reading states.
+- Historical readings, peak values, Bluetooth sessions, and power events.
+- Fan mode and buzzer mute controls.
+- Light and dark interface themes.
+- BLE connection and Wi-Fi provisioning pages.
+- Public deployment guide and downloadable Android APK.
+
+### Firmware
+
+- SCD41 periodic measurements.
+- 320×240 ILI9341 display with XPT2046 touch.
+- CO₂ and temperature alarm indicators.
+- Automatic fan mode:
+  - Fan on at 30°C or higher.
+  - Fan off at 28°C or lower.
+- CO₂ alarm hysteresis:
+  - Alarm on at 2000 ppm or higher.
+  - Alarm clears at 1800 ppm or lower.
+- BLE status notifications every two seconds.
+- Wi-Fi station mode on 2.4 GHz networks.
+- Direct cloud uploads approximately every 30 seconds when configured.
+
+These thresholds are project defaults and are not medical safety limits.
 
 ## Repository layout
 
-`	ext
-AirWatchIoTMonitoringPlatform/
-|-- src/
-|-- public/
-|-- firmware/
-|   |-- AirWatch.ino
-|   |-- README.md
-|   |-- libraries.txt
-|-- Docs/
-|-- package.json
-|-- render.yaml
-|-- README.md
-`
-
-## Hardware (proposal)
-
-- ESP32-S3-WROOM-1 DevKitC-1 (verify actual N16R8 variant)
-- Sensirion SCD41 CO₂ / temperature / RH sensor
-- ILI9341 2.8-inch 320×240 TFT, XPT2046 touch, optional microSD slot
-- WS2812B addressable status LED(s), 5V fan, active buzzer, two buttons
-- Driver transistors/resistors, flyback diode for fan, shared ground
-- 18650 Li-ion battery, verified protected charging circuit, boost converter and switch
-
-For the pin list and **mandatory electrical precautions**, see [`Docs/SCHEMATIC.md`](Docs/SCHEMATIC.md). The proposal page 10 is a visual layout and **must not be treated as an electrically certified circuit**.
-
-### GPIO reference
-
-| Peripheral | GPIO |
-|---|---|
-| SCD41 SDA / SCL | 4 / 5 |
-| Fan driver / buzzer driver | 6 / 7 |
-| Buttons | 1 / 2 |
-| TFT CS / MOSI / SCK / MISO | 10 / 11 / 12 / 13 |
-| TFT DC / RESET | 14 / 21 |
-| Touch CS / SD CS | 16 / 17 |
-| WS2812B DIN | 18 |
-
-Pin values are from the uploaded proposal and supplied `firmware/AirWatch.ino`. **Older prototypes may have different TFT GPIOs; verify actual physical wiring.**
-
-## Run the dashboard UI in VS Code
-
-Prerequisites: Node.js (a version supported by the dependency set), pnpm, and a cloned checkout of this repository. Browser mode is for interface development and does not connect to the BLE device.
-
-```bash
-git clone https://github.com/Devon35K/AirWatchIoTMonitoringPlatform.git
-cd AirWatchIoTMonitoringPlatform
-pnpm install
+```text
+src/                  React and TypeScript dashboard
+android/              Capacitor Android project
+firmware/             ESP32-S3 Arduino firmware
+server/               Express ingestion and public API
+supabase/             Database and migration SQL
+public/               Static assets and published APK location
+scripts/              LittleFS preparation utilities
+Docs/                 API, wiring, deployment, and test documentation
+render.yaml           Render web and static-site deployment
+capacitor.config.ts   Android wrapper configuration
 ```
 
-Run `pnpm dev` and open the local URL printed by Vite to work on the interface.
+## Technology
 
-When the device is unavailable, the UI should show an offline state rather than fabricated readings.
+- React 19 and TypeScript
+- Vite 8 and Tailwind CSS 4
+- Capacitor 8 for Android
+- ESP32 Arduino framework
+- Sensirion SCD41
+- Bluetooth Low Energy
+- Express 5 API
+- Supabase/PostgreSQL
+- Render hosting
+
+## Run the web dashboard
+
+Requirements:
+
+- Node.js compatible with the project dependencies
+- pnpm
+- A repository checkout
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Vite prints the local preview address. Browser mode can use the public cloud endpoint when configured; it does not provide BLE access.
+
+For a production build:
+
+```powershell
+pnpm build
+pnpm preview
+```
 
 ## Build the Android APK
 
-```bash
-npm run build:apk
+Install Android Studio and an Android SDK, then run:
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm run build:apk
 ```
 
-The build requires the Android SDK and creates `android/app/build/outputs/apk/debug/app-debug.apk`. Install the APK, enable Bluetooth, grant its requested permissions, and connect to the nearby AirWatch device.
+The debug APK is written to:
 
-## Arduino / ESP32-S3 firmware
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+```
 
-Open `firmware/AirWatch.ino` using Arduino IDE or a VS Code Arduino workflow. Configure the actual ESP32-S3 board profile, correct flash size, PSRAM and compatible partition scheme. Verify these values for the actual DevKit module rather than copying arbitrary settings.
+For distribution:
 
-The sketch uses:
+```powershell
+New-Item -ItemType Directory -Force public\downloads
+Copy-Item android\app\build\outputs\apk\debug\app-debug.apk public\downloads\airwatch.apk -Force
+```
 
-- Arduino ESP32 core (BLE, Preferences, Wire, SPI)
-- Adafruit GFX and Adafruit ILI9341
-- XPT2046 Touchscreen
-- Adafruit NeoPixel
-- Sensirion I2C SCD4x library
+The generated file is a debug APK for testing. A signed release build is required for Play Store distribution.
 
-**Pin and library compatibility may vary with installed core versions.** Install version-compatible dependencies, compile the sketch and keep a record of exact versions in `firmware/README.md`. Flash over the correct serial port, then open Serial Monitor at **115200 baud**.
+## ESP32 firmware
 
-Expected first-test sequence: inspect 5V/3.3V rails; boot ESP32 alone; test SCD41 I²C; test TFT; test touch; test driver outputs; verify BLE advertising and APK discovery; confirm status notifications and controls. Never connect a 5V fan directly to ESP32 GPIO.
+Open [firmware/AirWatch.ino](firmware/AirWatch.ino) in the Arduino IDE or a compatible VS Code workflow. Target an ESP32-S3 board and verify flash, PSRAM, partition, USB, and serial settings for the exact module.
+
+Before compile:
+
+1. Read [firmware/README.md](firmware/README.md).
+2. Verify wiring in [Docs/SCHEMATIC.md](Docs/SCHEMATIC.md).
+3. Install dependencies listed in [firmware/libraries.txt](firmware/libraries.txt).
+4. Copy [firmware/cloud_secrets.example.h](firmware/cloud_secrets.example.h) to `firmware/cloud_secrets.h` only if direct cloud uploads are required.
+5. Compile and inspect the result before flashing.
+
+The private `firmware/cloud_secrets.h` file is ignored by Git. Serial output normally uses 115200 baud.
 
 ## BLE protocol
 
-The device advertises the AirWatch BLE service and sends status JSON notifications every two seconds. The APK writes fan, mute, and theme commands to the control characteristic. The status shape and UUIDs are documented in [`Docs/API.md`](Docs/API.md). No HTTP endpoints or Wi-Fi setup are provided by this firmware.
-
-The app's live chart history is assembled from notifications and remains in app memory. Device epoch timestamps are zero because there is no clock/network time source.
-
-## Security and safety
-
-**Local prototype only.** BLE is not paired or authenticated in this prototype. A nearby BLE client can read sensor data and send device controls. Keep the device in a trusted, nearby environment. No remote/cloud monitoring is implemented.
-
-**Battery warning.** The design must use a correctly protected cell/charging arrangement with verified polarity/current ratings. Do not assume every TP4056 board has battery protection or safe load sharing. The MT3608 must be correctly adjusted to 5.0V and checked with a multimeter *before connecting electronics*. Never apply 5V to 3V3 or GPIO. Verify the exact ESP32 5V/VIN input design, breakout voltage ratings, and protection against USB/external power backfeed. See the full checklist in `Docs/SCHEMATIC.md`.
-
-## Testing and evaluation
-
-The project proposal evaluates (1) functionality, (2) sensor accuracy, (3) transmission reliability, (4) warning response time, (5) usability, and (6) electrical/operational safety. Document observed values, test date and evidence before making claims of meeting these objectives. Cross-check sensor readings with a known reference device under controlled conditions; repeat BLE disconnect/reconnect tests and test on battery power.
-
-## Troubleshooting
-
-| Symptom | First checks |
+| Item | UUID |
 |---|---|
-| Blank/white TFT | TFT VCC/ground, correct SPI pin profile, correct CS/DC/RST, module voltage tolerance |
-| SCD41 not detected | SDA GPIO4, SCL GPIO5, stable 3.3V-compatible supply, I²C address and pull-ups |
-| Device reboots when BLE or fan starts | Battery and boost converter current capability, low voltage, ground, inrush and brownout logs |
-| APK cannot find device | Enable Bluetooth, grant Android Bluetooth permissions, keep the ESP32 powered and nearby |
-| APK connects but shows no readings | Confirm status notifications are enabled, check BLE MTU negotiation and SCD41 serial output |
-| APK control does not apply | Confirm the Android app and firmware use the matching control characteristic UUID |
-| Fan never starts | GPIO6 transistor driver, correctly rated transistor, flyback diode, mode/temperature |
+| Service | `4fafc201-1fb5-459e-8fcc-c5c9c331914b` |
+| Status characteristic | `beb5483e-36e1-4688-b7f5-ea07361b26a8` |
+| Control characteristic | `e6d2c0aa-0a6f-4f42-9f6d-4a3b7b4a1002` |
 
-## Limitations and roadmap
+The ESP32 advertises as `AirWatch-XXXX`. Status uses read/notify JSON fragments; control writes accept fan mode, mute, theme, phone time, and Wi-Fi settings.
 
-The project currently concentrates on indoor CO₂, temperature and RH; it is **not** a complete air pollution analyzer or certified safety monitor. Run time depends on battery condition and load. Remote monitoring requires a reachable network and a separate secure gateway if accessed outside the local LAN.
+See [Docs/API.md](Docs/API.md) for fields and commands.
 
-Next steps: confirm hardware revision and wiring; finish end-to-end BLE/APK tests; ensure battery safety; optionally add deliberate long-term logging, robust alert history, and authenticated cloud telemetry.
+## Configure Wi-Fi
 
-## Project source and acknowledgment
+In the Android app:
 
-Proposal: *AirWatch: Wireless Air Tracking & CO₂ Handling — An IoT-Based Indoor Air Quality and Safety Monitoring Device*, ICE 311, University of Southeastern Philippines, submitted September 22, 2026. Hardware schematic and component/pin lists appear on pages 10–14.
+1. Enable Bluetooth and grant Android Bluetooth permissions.
+2. Connect to an `AirWatch-XXXX` device.
+3. Open **Settings**.
+4. Enter a 2.4 GHz network SSID and password.
+5. Send the settings to the ESP32.
 
-Repository: https://github.com/Devon35K/AirWatchIoTMonitoringPlatform
+The ESP32 stores the credentials in flash and retries Wi-Fi connections. BLE provisioning is currently not authenticated or encrypted; use only trusted test networks.
 
-**Maintainers:** Refer to project contributors in the original proposal and Git commit history; do not infer implementation authorship from this README revision.
+## Configure cloud sync
+
+1. Create a Supabase project.
+2. Run [supabase/schema.sql](supabase/schema.sql) in the SQL editor.
+3. Run [supabase/public-dashboard-migration.sql](supabase/public-dashboard-migration.sql) if needed.
+4. Run [supabase/cloud-history-migration.sql](supabase/cloud-history-migration.sql) for readings, sessions, and power events.
+5. Deploy [render.yaml](render.yaml) to Render.
+6. Set the Supabase URL, service-role key, device upload token, and allowed dashboard origin on the API service.
+7. Set the public cloud variables on the dashboard and Android builds.
+
+Use [.env.example](.env.example) as the Android/build variable template:
+
+```dotenv
+VITE_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+VITE_AIRWATCH_CLOUD_ENABLED=true
+VITE_AIRWATCH_CLOUD_API_URL=https://YOUR_RENDER_API_URL
+VITE_AIRWATCH_DEVICE_TOKEN=SET_THE_SAME_RANDOM_TOKEN_AS_RENDER
+```
+
+Keep `SUPABASE_SERVICE_ROLE_KEY` only on Render. Never commit Supabase service keys, the `.env` file, or `firmware/cloud_secrets.h`. The upload token is a shared prototype secret and should be rotated if distributed firmware or APK builds are shared.
+
+The complete deployment process is documented in [Docs/DEPLOYMENT_GUIDE.md](Docs/DEPLOYMENT_GUIDE.md).
+
+## API
+
+The public API is provided by [server/app.js](server/app.js).
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/healthz` | Server health |
+| `GET` | `/api/readings` | Latest public cloud readings |
+| `GET` | `/api/activity` | Public device sessions and power events |
+| `POST` | `/api/history/sync` | Authenticated APK or firmware history upload |
+| `POST` | `/api/readings` | Direct ESP32 reading upload |
+
+Upload endpoints require `X-AirWatch-Device-Token`. The server validates request payloads and uses timing-safe token comparison.
+
+## Tests
+
+Run contract and API tests with:
+
+```powershell
+pnpm test:contracts
+```
+
+This uses Node's built-in test runner and covers contract parsing plus server API behavior. A passing build or test does not replace the hardware verification in [Docs/TEST_PLAN.md](Docs/TEST_PLAN.md).
+
+## Hardware safety
+
+This repository describes a proposal and prototype, not an electrically certified device. Before powering hardware:
+
+- Identify the exact ESP32-S3, display, touch, sensor, charger, boost converter, fan, buzzer, and LED modules.
+- Confirm that a TP4056 module has real battery protection; the charging IC alone is not protection.
+- Verify Li-ion polarity, charge current, fuse/protection, power-path behavior, and 18650 capacity.
+- Adjust and measure the MT3608 output before connecting loads.
+- Never connect 5V power directly to ESP32 GPIO or 3.3V pins.
+- Use a suitable transistor driver and flyback diode for the fan.
+- Verify TFT, touch, LED, and breakout-board voltage levels.
+- Test with USB or a current-limited supply before battery operation.
+- Disconnect and inspect all loads if rebooting, overheating, smoke, or brownouts occur.
+
+The detailed checklist is in [Docs/SCHEMATIC.md](Docs/SCHEMATIC.md).
+
+## Documentation
+
+- [BLE and API contract](Docs/API.md)
+- [Hardware schematic and wiring guide](Docs/SCHEMATIC.md)
+- [Deployment guide](Docs/DEPLOYMENT_GUIDE.md)
+- [Test and verification plan](Docs/TEST_PLAN.md)
+- [Firmware guide](firmware/README.md)
+
+## Limits and known risks
+
+- Prototype BLE is unauthenticated and unencrypted.
+- Wi-Fi credentials and the firmware upload token can be exposed or extracted from a distributed device or firmware build.
+- Cloud readings are public to anyone with dashboard access.
+- Local GPIO assignments may not match another ESP32 or TFT revision.
+- The project is not an accurate replacement for professional indoor-air monitoring equipment.
+- Complete physical sensor, electrical, battery, alarm, and cloud testing remains required.
+
+## Repository
+
+https://github.com/Devon35K/AirWatchIoTMonitoringPlatform

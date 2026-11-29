@@ -896,11 +896,23 @@ function Overview({ onConnectionClick }: { onConnectionClick: () => void }) {
 }
 
 function HistoryPage() {
-  const { samples, localReadings, deviceSessions, powerEvents, historyError } = useAirWatch();
+  const {
+    samples,
+    localReadings,
+    deviceSessions,
+    powerEvents,
+    historyError,
+    cloudSessions,
+    cloudPowerEvents,
+    cloudHistoryError,
+  } = useAirWatch();
   const isNative = Capacitor.isNativePlatform();
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"table" | "chart">("table");
   const readings = isNative ? localReadings : samples;
+  const sessions = isNative ? deviceSessions : cloudSessions;
+  const powerHistory = isNative ? powerEvents : cloudPowerEvents;
+  const visibleHistoryError = isNative ? historyError : cloudHistoryError;
   const rows = readings.slice().reverse().map((sample, index) => ({
     key: "id" in sample && typeof sample.id === "string" ? sample.id : `${sample.epoch}-${index}`,
     sample,
@@ -930,7 +942,7 @@ function HistoryPage() {
       "",
       "Bluetooth sessions",
       "Device,Opened,Closed,Peak CO2 ppm,Peak timestamp",
-      ...deviceSessions.slice().reverse().map((session) => [
+      ...sessions.slice().reverse().map((session) => [
         session.deviceName,
         formatDateTime(session.openedAt),
         session.closedAt === null ? "Still connected" : formatDateTime(session.closedAt),
@@ -940,7 +952,7 @@ function HistoryPage() {
       "",
       "Device power events",
       "Event,Timestamp",
-      ...powerEvents.slice().reverse().map((event) => [
+      ...powerHistory.slice().reverse().map((event) => [
         event.kind === "observed" ? `First observed ${event.systemOn ? "ON" : "OFF"}` : `Turned ${event.systemOn ? "ON" : "OFF"}`,
         formatDateTime(event.at),
       ].map((value) => `"${String(value).replace(/"/g, '""')}"`).join(",")),
@@ -955,7 +967,7 @@ function HistoryPage() {
       <PageHeading
         eyebrow="Session records"
         title="Historical measurements"
-        description="Review and export readings captured during this device session."
+        description="Review and export saved readings, Bluetooth sessions, and device activity."
       />
       <div className="session-note">
         <Icon name="clock" />
@@ -964,59 +976,55 @@ function HistoryPage() {
           <span>
             {isNative
               ? "Sensor records, Bluetooth open/close times, and session peak CO₂ are saved on this phone."
-              : "Readings are loaded from the AirWatch cloud service."}
+              : "APK readings, Bluetooth sessions, peak CO₂, and device power events are synced to the AirWatch cloud."}
           </span>
         </div>
       </div>
-      {isNative && (
-        <>
-          {historyError && <p className="history-error" role="alert">{historyError}</p>}
-          <div className="history-summary">
-            <div><span>Saved readings</span><b>{localReadings.length}</b></div>
-            <div>
-              <span>Highest CO₂ recorded</span>
-              <b>{allTimePeak ? `${allTimePeak.co2} ppm` : "No readings yet"}</b>
-              {allTimePeak?.epoch ? <small>{new Date(allTimePeak.epoch * 1000).toLocaleString()}</small> : null}
-            </div>
-          </div>
-          <section className="panel activity-panel">
-            <div className="panel-title-row"><div><h2>Bluetooth sessions</h2><p>Connection open/close times and each session's peak CO₂.</p></div></div>
-            <div className="table-scroll">
-              <table>
-                <thead><tr><th>Device</th><th>Opened</th><th>Closed</th><th>Peak CO₂</th></tr></thead>
-                <tbody>
-                  {deviceSessions.slice().reverse().map((session) => (
-                    <tr key={session.id}>
-                      <td>{session.deviceName}</td>
-                      <td>{formatDateTime(session.openedAt)}</td>
-                      <td>{session.closedAt === null ? "Connected" : formatDateTime(session.closedAt)}</td>
-                      <td>{session.peakCo2 === null ? "Waiting for reading" : <>{session.peakCo2} ppm<span>{session.peakAt === null ? "" : formatDateTime(session.peakAt * 1000)}</span></>}</td>
-                    </tr>
-                  ))}
-                  {!deviceSessions.length && <tr><td colSpan={4}>No Bluetooth sessions recorded yet.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </section>
-          <section className="panel activity-panel">
-            <div className="panel-title-row"><div><h2>Device power history</h2><p>Power changes are timestamped when the APK receives the updated device state.</p></div></div>
-            <div className="table-scroll">
-              <table>
-                <thead><tr><th>Device state</th><th>Date and time</th></tr></thead>
-                <tbody>
-                  {powerEvents.slice().reverse().map((event) => (
-                    <tr key={event.id}>
-                      <td>{event.kind === "observed" ? `First observed ${event.systemOn ? "ON" : "OFF"}` : `Turned ${event.systemOn ? "ON" : "OFF"}`}</td>
-                      <td>{formatDateTime(event.at)}</td>
-                    </tr>
-                  ))}
-                  {!powerEvents.length && <tr><td colSpan={2}>No device power changes recorded yet.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </>
-      )}
+      {visibleHistoryError && <p className="history-error" role="alert">{visibleHistoryError}</p>}
+      <div className="history-summary">
+        <div><span>{isNative ? "Saved readings" : "Cloud readings loaded"}</span><b>{readings.length}</b></div>
+        <div>
+          <span>Highest CO₂ in loaded history</span>
+          <b>{allTimePeak ? `${allTimePeak.co2} ppm` : "No readings yet"}</b>
+          {allTimePeak?.epoch ? <small>{new Date(allTimePeak.epoch * 1000).toLocaleString()}</small> : null}
+        </div>
+      </div>
+      <section className="panel activity-panel">
+        <div className="panel-title-row"><div><h2>Bluetooth sessions</h2><p>Connection open/close times and each session's peak CO₂.</p></div></div>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>Device</th><th>Opened</th><th>Closed</th><th>Peak CO₂</th></tr></thead>
+            <tbody>
+              {sessions.slice().reverse().map((session) => (
+                <tr key={session.id}>
+                  <td>{session.deviceName}</td>
+                  <td>{formatDateTime(session.openedAt)}</td>
+                  <td>{session.closedAt === null ? "Connected" : formatDateTime(session.closedAt)}</td>
+                  <td>{session.peakCo2 === null ? "Waiting for reading" : <>{session.peakCo2} ppm<span>{session.peakAt === null ? "" : formatDateTime(session.peakAt * 1000)}</span></>}</td>
+                </tr>
+              ))}
+              {!sessions.length && <tr><td colSpan={4}>No Bluetooth sessions recorded yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="panel activity-panel">
+        <div className="panel-title-row"><div><h2>Device power history</h2><p>Power changes are timestamped when the APK receives the updated device state.</p></div></div>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>Device state</th><th>Date and time</th></tr></thead>
+            <tbody>
+              {powerHistory.slice().reverse().map((event) => (
+                <tr key={event.id}>
+                  <td>{event.kind === "observed" ? `First observed ${event.systemOn ? "ON" : "OFF"}` : `Turned ${event.systemOn ? "ON" : "OFF"}`}</td>
+                  <td>{formatDateTime(event.at)}</td>
+                </tr>
+              ))}
+              {!powerHistory.length && <tr><td colSpan={2}>No device power changes recorded yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
       <section className="panel table-panel">
         <div className="toolbar">
           <label className="search-box">
@@ -1356,7 +1364,7 @@ function SettingsPage() {
           {wifiError && <p className="wifi-form-error" role="alert">{wifiError}</p>}
         </form>
         <p className="wifi-security-warning">
-          This prototype sends Wi-Fi credentials over unencrypted Bluetooth and stores them on the ESP32. Use only a trusted test network. This setting does not enable direct cloud uploads; the APK remains the cloud relay.
+          Wi-Fi credentials are sent over unencrypted Bluetooth and stored on the ESP32. Use only a trusted test network. Direct uploads also require cloud settings in the firmware; the APK relay remains available.
         </p>
       </section>
       <section className="panel settings-card">

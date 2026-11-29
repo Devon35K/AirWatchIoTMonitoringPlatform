@@ -23,6 +23,22 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include <WiFi.h>
+#include "esp_http_client.h"
+#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+#include "esp_crt_bundle.h"
+#endif
+
+#if defined(__has_include)
+#if __has_include("cloud_secrets.h")
+#include "cloud_secrets.h"
+#endif
+#endif
+#ifndef AIRWATCH_CLOUD_API_URL
+#define AIRWATCH_CLOUD_API_URL ""
+#endif
+#ifndef AIRWATCH_DEVICE_TOKEN
+#define AIRWATCH_DEVICE_TOKEN ""
+#endif
 
 // Original project GPIOs
 #define PIN_SDA 4
@@ -110,6 +126,9 @@ volatile bool bleClientConnected=false;
 String wifiSSID, wifiPassword;
 bool wifiConnectRequested=false;
 uint32_t wifiReconnectAt=0;
+bool ntpSyncRequested=false;
+uint32_t lastCloudUploadAt=0;
+String deviceName;
 String controlFragmentBuffer;
 int controlFragmentSequence=-1;
 int controlFragmentCount=0;
@@ -623,8 +642,8 @@ void updateBLEStatus(){
 void setupBLE(){
   uint64_t mac=ESP.getEfuseMac();
   char suffix[9];snprintf(suffix,sizeof(suffix),"%08lX",(unsigned long)(mac&0xffffffffULL));
-  String name="AirWatch-"+String(suffix).substring(4);
-  BLEDevice::init(name.c_str());
+  deviceName="AirWatch-"+String(suffix).substring(4);
+  BLEDevice::init(deviceName.c_str());
   BLEDevice::setMTU(512);
   bleServer=BLEDevice::createServer();
   bleServer->setCallbacks(new AirWatchBLEServerCallbacks());
@@ -641,7 +660,7 @@ void setupBLE(){
   advertising->setMinPreferred(0x12);
   BLEDevice::startAdvertising();
   updateBLEStatus();
-  Serial.println("[BLE] Advertising as "+name);
+  Serial.println("[BLE] Advertising as "+deviceName);
 }
 void initPreferences(){
   prefs.begin("airwatch",false);
@@ -670,6 +689,75 @@ void serviceWiFi(){
     WiFi.begin(wifiSSID.c_str(),wifiPassword.c_str());
     wifiReconnectAt=millis()+20000UL;
   }
+  if(WiFi.status()==WL_CONNECTED&&!ntpSyncRequested){
+    configTime(0,0,"pool.ntp.org","time.nist.gov");
+    ntpSyncRequested=true;
+    Serial.println("[TIME] NTP sync requested");
+  }
+}
+bool cloudUploadConfigured(){
+  return strlen(AIRWATCH_CLOUD_API_URL)>0&&strlen(AIRWATCH_DEVICE_TOKEN)>0;
+}
+void uploadCloudReading(){
+  if(!cloudUploadConfigured()||WiFi.status()!=WL_CONNECTED||!systemOn||!valid())return;
+  const uint32_t now=millis();
+  if(now-lastCloudUploadAt<30000UL||latestReadingEpoch<1700000000UL)return;
+  lastCloudUploadAt=now;
+  time_t sampleEpoch=(time_t)latestReadingEpoch;
+  struct tm utc={};
+  if(!gmtime_r(&sampleEpoch,&utc))return;
+  char observedAt[25];
+  if(strftime(observedAt,sizeof(observedAt),"%Y-%m-%dT%H:%M:%SZ",&utc)==0)return;
+  String endpoint=AIRWATCH_CLOUD_API_URL;
+  while(endpoint.endsWith("/"))endpoint.remove(endpoint.length()-1);
+  endpoint+="/api/readings";
+  String clientRecordId="[\""+deviceName+"\","+String((unsigned long)latestReadingEpoch)+","+String((unsigned long)latestSampleMillis)+"]";
+  String payload="{";
+  payload+="\"device_id\":"+jsonQuoted(deviceName);
+  payload+=",\"client_record_id\":"+jsonQuoted(clientRecordId);
+  payload+=",\"session_id\":null";
+  payload+=",\"observed_at\":"+jsonQuoted(String(observedAt));
+  payload+=",\"valid\":true";
+  payload+=",\"co2\":"+String(co2ppm);
+  payload+=",\"temperature\":"+String(temperatureC,1);
+  payload+=",\"humidity\":"+String(humidityRH,1);
+  payload+=",\"quality\":"+jsonQuoted(qualityName(co2ppm));
+  payload+=",\"display_theme\":"+jsonQuoted(displayTheme);
+  payload+=",\"fan_on\":"+String(fanOn?"true":"false");
+  payload+=",\"fan_mode\":"+jsonQuoted(fanModeName());
+  payload+=",\"muted\":"+String(soundEnabled?"false":"true");
+  payload+=",\"alarm_active\":"+String(buzzerActive?"true":"false");
+  payload+=",\"system_on\":"+String(systemOn?"true":"false");
+  payload+=",\"uptime_seconds\":"+String((unsigned long)(uptimeMs64/1000ULL));
+  payload+=",\"last_reading_uptime\":"+String((unsigned long)latestSampleMillis);
+  payload+=",\"last_reading_epoch\":"+String((unsigned long)latestReadingEpoch)+"}";
+
+  esp_http_client_config_t config={};
+  config.url=endpoint.c_str();
+  config.method=HTTP_METHOD_POST;
+  config.timeout_ms=7000;
+#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+  config.crt_bundle_attach=esp_crt_bundle_attach;
+#else
+  Serial.println("[CLOUD] HTTPS root certificate bundle is disabled; upload skipped");
+  return;
+#endif
+  esp_http_client_handle_t client=esp_http_client_init(&config);
+  if(!client){
+    Serial.println("[CLOUD] Could not initialize HTTPS client");
+    return;
+  }
+  esp_http_client_set_header(client,"Content-Type","application/json");
+  esp_http_client_set_header(client,"X-AirWatch-Device-Token",AIRWATCH_DEVICE_TOKEN);
+  esp_http_client_set_post_field(client,payload.c_str(),payload.length());
+  esp_err_t result=esp_http_client_perform(client);
+  int statusCode=esp_http_client_get_status_code(client);
+  if(result==ESP_OK&&statusCode>=200&&statusCode<300){
+    Serial.printf("[CLOUD] Reading uploaded (HTTP %d)\n",statusCode);
+  }else{
+    Serial.printf("[CLOUD] Reading upload failed (HTTP %d, error %s)\n",statusCode,esp_err_to_name(result));
+  }
+  esp_http_client_cleanup(client);
 }
 
 void setup() {
@@ -746,6 +834,7 @@ void loop(){
       if(currentPage==PAGE_HOME)updateHome();else if(currentPage==PAGE_CLOCK)updateClock();else if(currentPage==PAGE_TIME)updateTimeDate();
     }
   }
+  uploadCloudReading();
   if(now-lastBLEStatusUpdate>=2000UL){lastBLEStatusUpdate=now;updateBLEStatus();}
   handleBuzzer();delay(2);
 }

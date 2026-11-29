@@ -1,11 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { getDeviceStatus, getSensorHistory, type DeviceStatus, type HistorySample } from "../services/airwatchApi";
-import { airwatchCloudConfigured, getCloudSnapshot, uploadAirWatchReading } from "../services/airwatchCloud";
+import {
+  airwatchCloudConfigured,
+  getCloudActivity,
+  getCloudSnapshot,
+  uploadAirWatchHistory,
+} from "../services/airwatchCloud";
 import { bluetooth, type BluetoothDeviceInfo } from "../services/airwatchBluetooth";
 import {
   closeBluetoothSession,
+  getPendingLocalHistory,
   loadLocalAirWatchHistory,
+  markLocalHistorySynced,
   openBluetoothSession,
   recordDevicePowerState,
   saveLocalReading,
@@ -20,12 +27,16 @@ function useAirWatchPolling() {
   const [deviceSessions, setDeviceSessions] = useState<DeviceSession[]>([]);
   const [powerEvents, setPowerEvents] = useState<DevicePowerEvent[]>([]);
   const [historyError, setHistoryError] = useState("");
+  const [cloudSessions, setCloudSessions] = useState<DeviceSession[]>([]);
+  const [cloudPowerEvents, setCloudPowerEvents] = useState<DevicePowerEvent[]>([]);
+  const [cloudHistoryError, setCloudHistoryError] = useState("");
   const [error, setError] = useState("");
   const [cloudSyncError, setCloudSyncError] = useState("");
   const [lastSuccess, setLastSuccess] = useState<number | null>(null);
   const [accessKey, setAccessKey] = useState("");
   const [bluetoothConnected, setBluetoothConnected] = useState(false);
   const [bluetoothDevice, setBluetoothDevice] = useState<BluetoothDeviceInfo | null>(null);
+  const lastCloudActivityAt = useRef(0);
   const refresh = useCallback(async () => {
     if (Capacitor.isNativePlatform()) {
       if (!bluetoothConnected) {
@@ -42,6 +53,18 @@ function useAirWatchPolling() {
         setSamples(snapshot.samples);
         setLastSuccess(snapshot.status ? Date.now() : null);
         setError(snapshot.status ? "" : "No cloud readings yet. Connect the APK to the device and keep the phone online.");
+        if (Date.now() - lastCloudActivityAt.current >= 60000) {
+          lastCloudActivityAt.current = Date.now();
+          void getCloudActivity()
+            .then((activity) => {
+              setCloudSessions(activity.sessions);
+              setCloudPowerEvents(activity.powerEvents);
+              setCloudHistoryError("");
+            })
+            .catch((e: unknown) => {
+              setCloudHistoryError(e instanceof Error ? e.message : "Could not load cloud activity history");
+            });
+        }
       } catch (e) {
         setStatus(null);
         setError(e instanceof Error ? e.message : "Could not load cloud readings");
@@ -66,8 +89,8 @@ function useAirWatchPolling() {
     let phoneClockSyncInFlight = false;
     let lastPhoneClockSyncAt = 0;
     let activeDeviceName = "AirWatch";
-    let lastCloudUploadAt = 0;
-    let cloudUploadInFlight = false;
+    let historySyncInFlight = false;
+    let historySyncTimer = 0;
     const listeners: Array<{ remove(): Promise<void> }> = [];
     if (Capacitor.isNativePlatform()) {
       void loadLocalAirWatchHistory()
@@ -86,7 +109,7 @@ function useAirWatchPolling() {
         setLastSuccess(Date.now());
         setError("");
         const now = Date.now();
-        void recordDevicePowerState(nextStatus.systemOn, now)
+        void recordDevicePowerState(nextStatus.systemOn, activeDeviceName, now)
           .then((event) => {
             if (active && event) setPowerEvents((current) => [...current, event]);
           })
@@ -109,26 +132,6 @@ function useAirWatchPolling() {
               if (active) setError(e instanceof Error ? `Could not sync device time: ${e.message}` : "Could not sync device time");
             });
         }
-        if (
-          airwatchCloudConfigured &&
-          nextStatus.valid &&
-          !cloudUploadInFlight &&
-          now - lastCloudUploadAt >= 30000
-        ) {
-          lastCloudUploadAt = now;
-          cloudUploadInFlight = true;
-          void uploadAirWatchReading(activeDeviceName, nextStatus)
-            .then(() => {
-              if (active) setCloudSyncError("");
-            })
-            .catch((e: unknown) => {
-              console.error("AirWatch cloud upload failed", e);
-              if (active) setCloudSyncError(e instanceof Error ? e.message : "Could not upload readings to the cloud");
-            })
-            .finally(() => {
-              cloudUploadInFlight = false;
-            });
-        }
         if (nextStatus.valid) {
           const sample = {
             uptime: nextStatus.uptimeSeconds,
@@ -141,7 +144,7 @@ function useAirWatchPolling() {
             ...current.slice(-359),
             sample,
           ]);
-          void saveLocalReading(activeDeviceName, nextStatus.lastReadingUptime, sample)
+          void saveLocalReading(activeDeviceName, nextStatus.lastReadingUptime, sample, nextStatus)
             .then(({ reading, session }) => {
               if (!active) return;
               if (reading) setLocalReadings((current) => [...current, reading]);
@@ -263,16 +266,44 @@ function useAirWatchPolling() {
         scanTimer = window.setTimeout(() => void startAutoScan(), 5000);
       }
     };
+    const syncPendingHistory = async () => {
+      if (!active || !airwatchCloudConfigured || historySyncInFlight) return;
+      historySyncInFlight = true;
+      try {
+        const pending = await getPendingLocalHistory();
+        if (!pending.readings.length && !pending.sessions.length && !pending.powerEvents.length) {
+          if (active) setCloudSyncError("");
+          return;
+        }
+        await uploadAirWatchHistory(pending);
+        await markLocalHistorySynced(pending);
+        if (active) setCloudSyncError("");
+      } catch (e: unknown) {
+        console.error("AirWatch history sync failed", e);
+        if (active) setCloudSyncError(e instanceof Error ? e.message : "Could not sync history to the cloud");
+      } finally {
+        historySyncInFlight = false;
+      }
+    };
+    const scheduleHistorySync = () => {
+      if (!active || !airwatchCloudConfigured) return;
+      historySyncTimer = window.setTimeout(async () => {
+        await syncPendingHistory();
+        scheduleHistorySync();
+      }, 30000);
+    };
     const poll = async () => {
       await refreshRef.current();
       if (active) timer = window.setTimeout(() => void poll(), Capacitor.isNativePlatform() ? 4000 : 15000);
     };
     if (Capacitor.isNativePlatform()) void startAutoScan();
+    if (Capacitor.isNativePlatform() && airwatchCloudConfigured) scheduleHistorySync();
     void poll();
     return () => {
       active = false;
       window.clearTimeout(timer);
       window.clearTimeout(scanTimer);
+      window.clearTimeout(historySyncTimer);
       listeners.forEach((listener) => void listener.remove());
       if (Capacitor.isNativePlatform()) void bluetooth.stopScan();
     };
@@ -284,6 +315,9 @@ function useAirWatchPolling() {
     deviceSessions,
     powerEvents,
     historyError,
+    cloudSessions,
+    cloudPowerEvents,
+    cloudHistoryError,
     error,
     cloudSyncError,
     lastSuccess,

@@ -1,4 +1,10 @@
 import type { DeviceStatus, HistorySample } from "./airwatchApi";
+import type {
+  DevicePowerEvent,
+  DeviceSession,
+  LocalAirWatchHistory,
+  StoredReading,
+} from "./airwatchLocalHistory";
 
 type CloudReading = {
   device_id: string;
@@ -25,7 +31,7 @@ const cloudApiBaseUrl = (import.meta.env.VITE_AIRWATCH_CLOUD_API_URL ?? "").repl
 
 async function cloudRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 5000);
+  const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch(`${cloudApiBaseUrl}${path}`, {
       ...init,
@@ -46,34 +52,98 @@ async function cloudRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
-export async function uploadAirWatchReading(deviceId: string, status: DeviceStatus) {
-  if (!status.valid) return;
+export async function uploadAirWatchHistory(history: LocalAirWatchHistory) {
+  if (!history.readings.length && !history.sessions.length && !history.powerEvents.length) return;
   if (!deviceToken) throw new Error("Cloud device token is not configured in this APK build");
 
-  await cloudRequest("/api/readings", {
+  await cloudRequest("/api/history/sync", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "X-AirWatch-Device-Token": deviceToken,
     },
     body: JSON.stringify({
-      device_id: deviceId,
-      valid: status.valid,
-      co2: status.co2,
-      temperature: status.temperature,
-      humidity: status.humidity,
-      quality: status.quality,
-      display_theme: status.displayTheme,
-      fan_on: status.fanOn,
-      fan_mode: status.fanMode,
-      muted: status.muted,
-      alarm_active: status.alarmActive,
-      system_on: status.systemOn,
-      uptime_seconds: status.uptimeSeconds,
-      last_reading_uptime: status.lastReadingUptime,
-      last_reading_epoch: status.lastReadingEpoch,
+      readings: history.readings.map((reading: StoredReading) => ({
+        client_record_id: reading.id,
+        session_id: reading.sessionId,
+        device_id: reading.deviceId,
+        observed_at: new Date(reading.epoch * 1000).toISOString(),
+        valid: true,
+        co2: reading.co2,
+        temperature: reading.temp,
+        humidity: reading.hum,
+        quality: reading.quality,
+        display_theme: reading.displayTheme,
+        fan_on: reading.fanOn,
+        fan_mode: reading.fanMode,
+        muted: reading.muted,
+        alarm_active: reading.alarmActive,
+        system_on: reading.systemOn,
+        uptime_seconds: Math.floor(reading.uptime),
+        last_reading_uptime: Math.floor(reading.lastReadingUptime),
+        last_reading_epoch: Math.floor(reading.lastReadingEpoch),
+      })),
+      sessions: history.sessions.map((session: DeviceSession) => ({
+        session_id: session.id,
+        device_id: session.deviceName,
+        device_name: session.deviceName,
+        opened_at: new Date(session.openedAt).toISOString(),
+        closed_at: session.closedAt === null ? null : new Date(session.closedAt).toISOString(),
+        peak_co2: session.peakCo2,
+        peak_at: session.peakAt === null ? null : new Date(session.peakAt * 1000).toISOString(),
+      })),
+      power_events: history.powerEvents.map((event: DevicePowerEvent) => ({
+        event_id: event.id,
+        device_id: event.deviceId,
+        system_on: event.systemOn,
+        event_kind: event.kind,
+        observed_at: new Date(event.at).toISOString(),
+      })),
     }),
   });
+}
+
+export async function getCloudActivity(): Promise<{
+  sessions: DeviceSession[];
+  powerEvents: DevicePowerEvent[];
+}> {
+  const activity = await cloudRequest<{
+    sessions: Array<{
+      session_id: string;
+      device_id: string;
+      device_name: string;
+      opened_at: string;
+      closed_at: string | null;
+      peak_co2: number | null;
+      peak_at: string | null;
+    }>;
+    power_events: Array<{
+      event_id: string;
+      device_id: string;
+      system_on: boolean;
+      event_kind: "observed" | "transition";
+      observed_at: string;
+    }>;
+  }>("/api/activity", { cache: "no-store" });
+  return {
+    sessions: activity.sessions.map((session) => ({
+      id: session.session_id,
+      deviceName: session.device_name,
+      cloudSynced: true,
+      openedAt: Date.parse(session.opened_at),
+      closedAt: session.closed_at ? Date.parse(session.closed_at) : null,
+      peakCo2: session.peak_co2,
+      peakAt: session.peak_at ? Math.floor(Date.parse(session.peak_at) / 1000) : null,
+    })),
+    powerEvents: activity.power_events.map((event) => ({
+      id: event.event_id,
+      deviceId: event.device_id,
+      cloudSynced: true,
+      at: Date.parse(event.observed_at),
+      systemOn: event.system_on,
+      kind: event.event_kind,
+    })),
+  };
 }
 
 export async function getCloudSnapshot(): Promise<{

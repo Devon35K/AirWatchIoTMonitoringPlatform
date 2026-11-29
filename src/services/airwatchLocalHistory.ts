@@ -1,13 +1,26 @@
-import type { HistorySample } from "./airwatchApi";
+import type { DeviceStatus, HistorySample } from "./airwatchApi";
 
 export interface StoredReading extends HistorySample {
   id: string;
   recordedAt: number;
+  deviceId: string;
+  sessionId: string | null;
+  cloudSynced: boolean;
+  quality: string;
+  displayTheme: "light" | "dark";
+  fanOn: boolean;
+  fanMode: "auto" | "on" | "off";
+  muted: boolean;
+  alarmActive: boolean;
+  systemOn: boolean;
+  lastReadingUptime: number;
+  lastReadingEpoch: number;
 }
 
 export interface DeviceSession {
   id: string;
   deviceName: string;
+  cloudSynced: boolean;
   openedAt: number;
   closedAt: number | null;
   peakCo2: number | null;
@@ -16,6 +29,8 @@ export interface DeviceSession {
 
 export interface DevicePowerEvent {
   id: string;
+  deviceId: string;
+  cloudSynced: boolean;
   at: number;
   systemOn: boolean;
   kind: "observed" | "transition";
@@ -99,10 +114,10 @@ export async function saveLocalReading(
   deviceId: string,
   sourceUptime: number,
   sample: HistorySample,
+  status: DeviceStatus,
 ): Promise<{ reading: StoredReading | null; session: DeviceSession | null }> {
   const database = await openDatabase();
   const id = JSON.stringify([deviceId, sample.epoch, sourceUptime]);
-  const reading: StoredReading = { ...sample, id, recordedAt: Date.now() };
 
   return new Promise((resolve, reject) => {
     const transaction = database.transaction([readingStore, sessionStore], "readwrite");
@@ -113,16 +128,34 @@ export async function saveLocalReading(
     const existingRequest = readings.get(id);
     existingRequest.onsuccess = () => {
       if (existingRequest.result) return;
-      readings.add(reading);
-      savedReading = reading;
       const sessionsRequest = sessions.getAll() as IDBRequest<DeviceSession[]>;
       sessionsRequest.onsuccess = () => {
         const current = sessionsRequest.result.find((item) => item.closedAt === null);
-        if (!current) return;
-        updatedSession = current;
-        if (current.peakCo2 === null || sample.co2 > current.peakCo2) {
-          updatedSession = { ...current, peakCo2: sample.co2, peakAt: sample.epoch };
-          sessions.put(updatedSession);
+        const reading: StoredReading = {
+          ...sample,
+          id,
+          recordedAt: Date.now(),
+          deviceId,
+          sessionId: current?.id ?? null,
+          cloudSynced: false,
+          quality: status.quality,
+          displayTheme: status.displayTheme,
+          fanOn: status.fanOn,
+          fanMode: status.fanMode,
+          muted: status.muted,
+          alarmActive: status.alarmActive,
+          systemOn: status.systemOn,
+          lastReadingUptime: status.lastReadingUptime,
+          lastReadingEpoch: status.lastReadingEpoch,
+        };
+        readings.add(reading);
+        savedReading = reading;
+        if (current) {
+          updatedSession = current;
+          if (current.peakCo2 === null || sample.co2 > current.peakCo2) {
+            updatedSession = { ...current, peakCo2: sample.co2, peakAt: sample.epoch, cloudSynced: false };
+            sessions.put(updatedSession);
+          }
         }
       };
     };
@@ -148,6 +181,7 @@ export async function openBluetoothSession(
         result = {
           id: globalThis.crypto.randomUUID(),
           deviceName,
+          cloudSynced: false,
           openedAt,
           closedAt: null,
           peakCo2: null,
@@ -177,7 +211,7 @@ export async function closeBluetoothSession(closedAt = Date.now()): Promise<Devi
         .filter((item) => item.closedAt === null)
         .sort((a, b) => b.openedAt - a.openedAt)[0];
       if (!current) return;
-      result = { ...current, closedAt };
+      result = { ...current, closedAt, cloudSynced: false };
       sessions.put(result);
     };
     transaction.oncomplete = () => resolve(result);
@@ -188,6 +222,7 @@ export async function closeBluetoothSession(closedAt = Date.now()): Promise<Devi
 
 export async function recordDevicePowerState(
   systemOn: boolean,
+  deviceId: string,
   at = Date.now(),
 ): Promise<DevicePowerEvent | null> {
   const database = await openDatabase();
@@ -202,6 +237,8 @@ export async function recordDevicePowerState(
       if (previous && previous.value === systemOn) return;
       result = {
         id: globalThis.crypto.randomUUID(),
+        deviceId,
+        cloudSynced: false,
         at,
         systemOn,
         kind: previous ? "transition" : "observed",
@@ -210,6 +247,51 @@ export async function recordDevicePowerState(
       events.add(result);
     };
     transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () => reject(transactionError(transaction));
+    transaction.onabort = () => reject(transactionError(transaction));
+  });
+}
+
+export async function getPendingLocalHistory(limit = 100): Promise<LocalAirWatchHistory> {
+  const history = await loadLocalAirWatchHistory();
+  return {
+    readings: history.readings
+      .filter((item) => !item.cloudSynced && typeof item.deviceId === "string" && typeof item.quality === "string")
+      .slice(0, limit),
+    sessions: history.sessions.filter((item) => !item.cloudSynced).slice(0, limit),
+    powerEvents: history.powerEvents
+      .filter((item) => !item.cloudSynced && typeof item.deviceId === "string")
+      .slice(0, limit),
+  };
+}
+
+export async function markLocalHistorySynced(history: LocalAirWatchHistory): Promise<void> {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(
+      [readingStore, sessionStore, powerEventStore],
+      "readwrite",
+    );
+    const markItems = <T extends { id: string; cloudSynced: boolean }>(
+      storeName: string,
+      items: T[],
+    ) => {
+      const store = transaction.objectStore(storeName);
+      items.forEach((item) => {
+        const request = store.get(item.id);
+        request.onsuccess = () => {
+          if (!request.result) return;
+          const unchanged = Object.entries(item).every(
+            ([key, value]) => key === "cloudSynced" || request.result[key] === value,
+          );
+          if (unchanged) store.put({ ...request.result, cloudSynced: true });
+        };
+      });
+    };
+    markItems(readingStore, history.readings);
+    markItems(sessionStore, history.sessions);
+    markItems(powerEventStore, history.powerEvents);
+    transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transactionError(transaction));
     transaction.onabort = () => reject(transactionError(transaction));
   });
