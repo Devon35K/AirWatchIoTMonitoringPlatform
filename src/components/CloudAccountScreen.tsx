@@ -1,7 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { useCloudAccount } from "../hooks/useCloudAccount";
 
-export default function CloudAccountScreen({ onBack }: { onBack?: () => void }) {
+export default function CloudAccountScreen({
+  onBack,
+  onAuthenticated,
+}: {
+  onBack?: () => void;
+  onAuthenticated?: () => void;
+}) {
   const { initializationError, signIn, signUp } = useCloudAccount();
   const [creatingAccount, setCreatingAccount] = useState(false);
   const [email, setEmail] = useState("");
@@ -21,8 +27,10 @@ export default function CloudAccountScreen({ onBack }: { onBack?: () => void }) 
         setMessage(needsConfirmation
           ? "Account created. Confirm your email, then sign in."
           : "Account created and signed in.");
+        if (!needsConfirmation) onAuthenticated?.();
       } else {
         await signIn(email.trim(), password);
+        onAuthenticated?.();
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not authenticate with Supabase");

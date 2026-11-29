@@ -1832,6 +1832,14 @@ export default function App() {
   }
   if (!Capacitor.isNativePlatform() && showcase === "mobile") return <MobileApp onExit={() => setShowcase("web")} />;
   if (!Capacitor.isNativePlatform() && showcase === "device") return <DeviceUI onExit={() => setShowcase("web")} />;
+  if (!Capacitor.isNativePlatform() && active === "Cloud Account") {
+    return (
+      <CloudAccountScreen
+        onBack={() => setActive("Overview")}
+        onAuthenticated={() => setActive("Overview")}
+      />
+    );
+  }
   const go = (name: string) => {
     setActive(name);
     setMenuOpen(false);
@@ -1926,8 +1934,16 @@ export default function App() {
             <button>•••</button>
           </div>
           <span>ESP32-S3 · {bluetoothConnected ? "BLE link active" : "Bluetooth unavailable"}</span>
-          {cloudAccount.configured && cloudAccount.user && (
-            <button className="sidebar-account-button" onClick={() => void cloudAccount.signOut()}>Sign out</button>
+          {cloudAccount.configured && (
+            <button
+              className="sidebar-account-button"
+              onClick={() => {
+                if (cloudAccount.user) void cloudAccount.signOut();
+                else go("Cloud Account");
+              }}
+            >
+              {cloudAccount.user ? "Sign out" : "Sign in to sync readings"}
+            </button>
           )}
         </div>
       </aside>

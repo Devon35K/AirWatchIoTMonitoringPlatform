@@ -70,8 +70,8 @@ The generated APK is a debug build for testing. A separate signed release build 
 
 ## 6. Verify the setup
 
-1. Open the Render website and create an account.
-2. Install the downloaded APK and sign in with the same account.
+1. Open the Render website, choose **Sign in to sync readings** in the sidebar, and create an account.
+2. Install the downloaded APK and sign in with that same account.
 3. Connect the phone to AirWatch over BLE and keep the phone online.
 4. Check the `airwatch_readings` table in Supabase and the website dashboard for that account's readings.
 
