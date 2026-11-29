@@ -10,7 +10,7 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
           <span className="guide-kicker">AIRWATCH SETUP</span>
           <h1>Deployment guide</h1>
           <p>
-            Deploy the public website on Render, store private readings in Supabase, and publish
+            Deploy the public website and readings API on Render, store readings in Supabase, and publish
             an Android APK download.
           </p>
         </div>
@@ -18,9 +18,9 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
       </section>
 
       <div className="guide-callout">
-        <b>There are two separate services:</b> Render hosts the website; Supabase handles
-        accounts and private readings. The APK can provision Wi-Fi credentials to the ESP32, but
-        cloud readings still travel through the phone over Bluetooth and the phone's internet.
+        <b>There are three parts:</b> Render hosts the website and upload API; Supabase stores
+        public readings. The ESP32 sends data to the APK over Bluetooth, and the phone relays it
+        over the internet.
       </div>
 
       <div className="guide-steps">
@@ -31,9 +31,9 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
             <ol>
               <li>Create a project at <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer">supabase.com/dashboard</a>.</li>
               <li>Open <b>SQL Editor → New query</b> and run the project's <a href="https://github.com/Devon35K/AirWatchIoTMonitoringPlatform/blob/main/supabase/schema.sql" target="_blank" rel="noreferrer">schema.sql</a> once.</li>
-              <li>In <b>Table Editor</b>, confirm that <code>airwatch_readings</code> exists. Its row-level security policies restrict readings to their account owner.</li>
+              <li>In <b>Table Editor</b>, confirm that <code>airwatch_readings</code> exists. The Render API writes readings; dashboard visitors can view them.</li>
             </ol>
-            <p className="guide-note">If the SQL has already run successfully, don't run it again.</p>
+            <p className="guide-note">If the table already exists, run <code>supabase/public-dashboard-migration.sql</code> too.</p>
           </div>
         </section>
 
@@ -44,8 +44,8 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
             <ol>
               <li>Push the project to the GitHub <code>main</code> branch.</li>
               <li>In <a href="https://dashboard.render.com" target="_blank" rel="noreferrer">Render</a>, select <b>New + → Blueprint</b> and connect this repository.</li>
-              <li>Choose <code>main</code> and keep the Blueprint path as <code>render.yaml</code>. Deploy the Blueprint and wait for the static site to show <b>Live</b>.</li>
-              <li>Open the <code>airwatch-dashboard</code> service and copy its <code>onrender.com</code> URL.</li>
+              <li>Choose <code>main</code> and keep the Blueprint path as <code>render.yaml</code>. Deploy the Blueprint and wait for both services to show <b>Live</b>.</li>
+              <li>Copy the <code>airwatch-dashboard</code> URL and <code>airwatch-api</code> URL separately.</li>
             </ol>
           </div>
         </section>
@@ -53,37 +53,36 @@ export default function DeploymentGuidePage({ onOpenHome }: DeploymentGuidePageP
         <section className="guide-card">
           <div className="guide-step-number">03</div>
           <div>
-            <h2>Connect Render to Supabase</h2>
-            <p>In Supabase, get the Project URL from <b>Data API</b> and the client-safe <b>Publishable key</b> from <b>Settings → API Keys</b>.</p>
-            <p>In Render, open <b>airwatch-dashboard → Environment</b> and add these variables:</p>
-            <pre><code>{`VITE_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
-VITE_SUPABASE_ANON_KEY=sb_publishable_YOUR_PUBLIC_KEY`}</code></pre>
-            <p className="guide-note">The variable name says ANON_KEY, but the current Supabase Publishable key is the correct value. Never use a Secret or service_role key here.</p>
-            <p>Click <b>Save and deploy</b>. Render must rebuild after environment changes.</p>
+            <h2>Configure the Render API</h2>
+            <p>In Supabase, get the Project URL and service-role key. In Render, open <b>airwatch-api → Environment</b> and set:</p>
+            <pre><code>{`SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_KEY
+AIRWATCH_DEVICE_TOKEN=YOUR_LONG_RANDOM_TOKEN
+AIRWATCH_ALLOWED_ORIGINS=https://YOUR_DASHBOARD.onrender.com`}</code></pre>
+            <p className="guide-note">Keep the service-role key only on Render. The device token is included in the APK and can be extracted, so rotate it if the APK is widely distributed.</p>
+            <p>In <b>airwatch-dashboard → Environment</b>, set <code>VITE_AIRWATCH_CLOUD_ENABLED=true</code> and <code>VITE_AIRWATCH_CLOUD_API_URL</code> to the API service URL. Save and redeploy.</p>
           </div>
         </section>
 
         <section className="guide-card">
           <div className="guide-step-number">04</div>
           <div>
-            <h2>Set the Supabase website URL</h2>
-            <p>In Supabase, open <b>Authentication → URL Configuration</b>. Set the Site URL to the Render URL, for example:</p>
-            <pre><code>https://your-site.onrender.com</code></pre>
-            <p>Add the same URL to the allowed redirect URLs, then save.</p>
+            <h2>Keep the readings public</h2>
+            <p>The website does not require an account to read the public dashboard. Do not send private or identifying information in sensor fields.</p>
           </div>
         </section>
 
         <section className="guide-card">
           <div className="guide-step-number">05</div>
           <div>
-            <h2>Build and publish a cloud-enabled APK</h2>
-            <p>On your Windows computer, copy <code>.env.example</code> to <code>.env</code>, put the same Supabase URL and Publishable key in it, then run:</p>
+            <h2>Build and publish the APK</h2>
+            <p>On your Windows computer, copy <code>.env.example</code> to <code>.env</code>, set the Render API URL and the same device token configured on Render, then run:</p>
             <pre><code>{`pnpm install --frozen-lockfile
 pnpm run build:apk
 New-Item -ItemType Directory -Force public\\downloads
 Copy-Item android\\app\\build\\outputs\\apk\\debug\\app-debug.apk public\\downloads\\airwatch.apk -Force`}</code></pre>
             <p>Commit and push the updated APK at <code>public/downloads/airwatch.apk</code> to <code>main</code>. Render will redeploy the site and include the download.</p>
-            <p className="guide-note">Keep <code>.env</code> private. The APK build needs the Supabase values to enable cloud sync.</p>
+            <p className="guide-note">Keep <code>.env</code> private. Never include the Supabase service-role key in the APK.</p>
           </div>
         </section>
 
@@ -92,11 +91,11 @@ Copy-Item android\\app\\build\\outputs\\apk\\debug\\app-debug.apk public\\downlo
           <div>
             <h2>Test the complete flow</h2>
             <ol>
-              <li>Open the Render website, create an account, and sign in.</li>
-              <li>Install the downloaded APK and sign in with the same account.</li>
+              <li>Open the public Render dashboard; no account is required to view readings.</li>
+              <li>Install the APK. No account page is required; it connects over BLE and uploads valid readings about every 30 seconds when online.</li>
               <li>Optionally, open APK Settings and configure the ESP32 for a 2.4 GHz router or phone hotspot. This reports Wi-Fi status but does not enable direct device-to-cloud uploads.</li>
-              <li>Connect the phone to AirWatch over Bluetooth, with internet available on the phone.</li>
-              <li>Check Supabase's <code>airwatch_readings</code> table, then confirm the website shows that account's readings.</li>
+              <li>Keep the phone connected to AirWatch over Bluetooth and connected to the internet.</li>
+              <li>Check Supabase's <code>airwatch_readings</code> table, then confirm the website shows the new public readings.</li>
             </ol>
           </div>
         </section>
@@ -107,7 +106,7 @@ Copy-Item android\\app\\build\\outputs\\apk\\debug\\app-debug.apk public\\downlo
         <ul>
           <li>For <code>ERR_PNPM_OUTDATED_LOCKFILE</code>, update and push <code>pnpm-lock.yaml</code> with the package changes.</li>
           <li>If the APK link returns 404, make sure <code>public/downloads/airwatch.apk</code> is in GitHub <code>main</code> and redeploy.</li>
-          <li>If no readings appear, check that the APK and website use the same Supabase project and account. Keep row-level security enabled.</li>
+          <li>If no readings appear, check the API URL and device token in the APK, Render API logs, and the Supabase project URL.</li>
         </ul>
       </section>
     </div>

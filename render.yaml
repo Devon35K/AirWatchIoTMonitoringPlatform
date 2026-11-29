@@ -1,10 +1,28 @@
 services:
   - type: web
+    runtime: node
+    name: airwatch-api
+    buildCommand: pnpm install --frozen-lockfile
+    startCommand: pnpm start
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: AIRWATCH_DEVICE_TOKEN
+        sync: false
+      - key: AIRWATCH_ALLOWED_ORIGINS
+        sync: false
+  - type: web
     runtime: static
     name: airwatch-dashboard
     buildCommand: pnpm install --frozen-lockfile && pnpm run build
     staticPublishPath: ./dist
     envVars:
+      - key: VITE_AIRWATCH_CLOUD_ENABLED
+        value: "true"
+      - key: VITE_AIRWATCH_CLOUD_API_URL
+        sync: false
       - key: VITE_SUPABASE_URL
         sync: false
       - key: VITE_SUPABASE_ANON_KEY

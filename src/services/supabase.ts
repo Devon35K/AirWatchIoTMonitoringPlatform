@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 
 type ReadingRow = {
   id: number;
-  user_id: string;
+  user_id: string | null;
   device_id: string;
   observed_at: string;
   valid: boolean;

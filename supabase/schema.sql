@@ -1,6 +1,6 @@
 create table public.airwatch_readings (
   id bigint generated always as identity primary key,
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  user_id uuid default auth.uid() references auth.users (id) on delete cascade,
   device_id text not null,
   observed_at timestamptz not null default now(),
   valid boolean not null default true,
@@ -21,6 +21,9 @@ create table public.airwatch_readings (
 
 create index airwatch_readings_owner_time_idx
   on public.airwatch_readings (user_id, observed_at desc);
+
+create index airwatch_readings_time_idx
+  on public.airwatch_readings (observed_at desc);
 
 alter table public.airwatch_readings enable row level security;
 

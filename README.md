@@ -10,19 +10,19 @@ See [`firmware/README.md`](firmware/README.md) for the BLE UUIDs, Wi-Fi provisio
 
 - **Android APK:** connects directly to the ESP32 over BLE. In APK Settings, enter a 2.4 GHz router or phone-hotspot SSID/password; the ESP32 saves them and reports Wi-Fi connection status.
 - **Web / Render:** `render.yaml` deploys a public AirWatch product page with device information and APK downloads, plus sidebar navigation to the monitoring dashboard.
-- **Private cloud sync:** when configured with Supabase, the signed-in APK forwards valid BLE readings over the phone's internet connection. The signed-in website reads the same account's private history. Wi-Fi setup does not yet make the ESP32 upload readings directly; the phone must remain nearby, connected over BLE, and online.
+- **Public cloud sync:** the APK forwards valid BLE readings through the phone to the Render API, which stores them in Supabase. The website shows the latest public readings without requiring an account. Wi-Fi setup does not make the ESP32 upload readings directly; the phone must remain nearby, BLE-connected, and online.
 - **APK download:** the public landing page and sidebar link to `public/downloads/airwatch.apk`.
 
-Render static-site setup follows its [Static Sites documentation](https://render.com/docs/static-sites). The dashboard is a single-page app served from `/`.
+Render serves the dashboard as a static site and runs the ingestion API as a separate Node web service.
 
 For the full step-by-step Render, Supabase, and APK workflow, see the [AirWatch Deployment Guide](Docs/DEPLOYMENT_GUIDE.md). The website also has a public **Deployment Guide** page in its sidebar.
 
-### Configure private Supabase sync
+### Configure public cloud sync
 
-1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in its SQL Editor. The table uses row-level security so authenticated users can only read and insert their own rows.
-2. Copy `.env.example` to `.env` for local APK builds and set `VITE_SUPABASE_URL` plus the project's **anon/public key**. Do not put a service-role key in the website or APK.
-3. Add the same two variables to the Render Static Site's Environment settings and redeploy. Configure the Supabase Auth Site URL and allowed redirect URLs for the Render domain.
-4. Sign in with the same account in the APK and website. While signed in and connected over BLE, the APK uploads valid readings at most once every 30 seconds; the site shows the latest 360 stored readings.
+1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in its SQL Editor. If the table already exists, run [`supabase/public-dashboard-migration.sql`](supabase/public-dashboard-migration.sql).
+2. In Render, add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `AIRWATCH_DEVICE_TOKEN` to the API service environment. Generate a long random token and use the same value in the APK's local `.env`. Keep the service-role key only on Render.
+3. Copy `.env.example` to `.env` for APK builds. Set `VITE_AIRWATCH_CLOUD_API_URL` to the Render API URL and set `VITE_AIRWATCH_DEVICE_TOKEN` to the same device token.
+4. Build and install the APK. It connects over BLE and uploads valid readings about every 30 seconds while the phone is online. The website reads the latest 360 records without requiring an account.
 5. To publish an APK download, build the APK and copy it to `public/downloads/airwatch.apk`, then rebuild/redeploy the website:
 
    ```powershell
@@ -32,7 +32,7 @@ For the full step-by-step Render, Supabase, and APK workflow, see the [AirWatch 
    npm run build
    ```
 
-Without Supabase environment variables, the browser dashboard and APK download still work, but private cloud sync is disabled. Supabase's anon key is intended for client apps; row-level security, not a hidden key, protects readings.
+Sensor readings are public to anyone who can access the dashboard. The APK contains the device upload token, so a determined person could extract it; use a unique token, keep the server-side service-role key out of the APK, and rotate the device token if the APK is shared widely.
 
 ## Android APK
 

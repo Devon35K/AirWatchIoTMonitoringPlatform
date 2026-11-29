@@ -4,7 +4,7 @@ import { useAirWatch } from "./hooks/useAirWatch";
 import { useCloudAccount } from "./hooks/useCloudAccount";
 import { setBuzzerMuted, setDisplayTheme, setFanMode } from "./services/airwatchApi";
 import { bluetooth, type BluetoothDeviceInfo } from "./services/airwatchBluetooth";
-import { supabaseConfigured } from "./services/supabase";
+import { airwatchCloudConfigured } from "./services/airwatchCloud";
 import CloudAccountScreen from "./components/CloudAccountScreen";
 import DeploymentGuidePage from "./components/DeploymentGuidePage";
 
@@ -1824,12 +1824,6 @@ export default function App() {
       setThemePending(false);
     }
   };
-  if (Capacitor.isNativePlatform() && cloudAccount.configured && cloudAccount.loading) {
-    return <main className="cloud-auth-page"><p role="status">Loading your private AirWatch account…</p></main>;
-  }
-  if (Capacitor.isNativePlatform() && cloudAccount.configured && !cloudAccount.user) {
-    return <CloudAccountScreen />;
-  }
   if (!Capacitor.isNativePlatform() && showcase === "mobile") return <MobileApp onExit={() => setShowcase("web")} />;
   if (!Capacitor.isNativePlatform() && showcase === "device") return <DeviceUI onExit={() => setShowcase("web")} />;
   if (!Capacitor.isNativePlatform() && active === "Cloud Account") {
@@ -1934,7 +1928,7 @@ export default function App() {
             <button>•••</button>
           </div>
           <span>ESP32-S3 · {bluetoothConnected ? "BLE link active" : "Bluetooth unavailable"}</span>
-          {cloudAccount.configured && (
+          {!Capacitor.isNativePlatform() && cloudAccount.configured && (
             <button
               className="sidebar-account-button"
               onClick={() => {
@@ -1942,7 +1936,7 @@ export default function App() {
                 else go("Cloud Account");
               }}
             >
-              {cloudAccount.user ? "Sign out" : "Sign in to sync readings"}
+              {cloudAccount.user ? "Sign out" : "AirWatch account"}
             </button>
           )}
         </div>
@@ -1994,9 +1988,9 @@ export default function App() {
           {active === "Home" && !Capacitor.isNativePlatform() && (
             <LandingPage onOpenDashboard={() => go("Overview")} />
           )}
-          {active !== "Home" && active !== "Deployment Guide" && !Capacitor.isNativePlatform() && !supabaseConfigured && (
+          {active !== "Home" && active !== "Deployment Guide" && !Capacitor.isNativePlatform() && !airwatchCloudConfigured && (
             <div className="cloud-setup-notice" role="status">
-              Private website readings are not configured yet. Add your Supabase URL and anon key to the deployment environment.
+              Public cloud readings are not configured yet. Set up the Render API and enable cloud sync in the build environment.
             </div>
           )}
           {active !== "Home" && active !== "Deployment Guide" && cloudSyncError && <div className="cloud-sync-error" role="alert">Cloud sync failed: {cloudSyncError}</div>}
@@ -2011,7 +2005,7 @@ export default function App() {
         </main>
         <footer className="site-footer">
           <span>AirWatch · Wireless Air Tracking & CO₂ Handling</span>
-          <span>{active === "Home" ? "BLE-connected monitoring · Private cloud history optional" : "Live data when connected"}</span>
+          <span>{active === "Home" ? "BLE-connected monitoring · Public cloud history optional" : "Live data when connected"}</span>
         </footer>
       </div>
       {toast && (

@@ -1,12 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { getDeviceStatus, getSensorHistory, type DeviceStatus, type HistorySample } from "../services/airwatchApi";
-import { getCloudSnapshot, uploadAirWatchReading } from "../services/airwatchCloud";
+import { airwatchCloudConfigured, getCloudSnapshot, uploadAirWatchReading } from "../services/airwatchCloud";
 import { bluetooth, type BluetoothDeviceInfo } from "../services/airwatchBluetooth";
-import { useCloudAccount } from "./useCloudAccount";
-import { supabaseConfigured } from "../services/supabase";
 function useAirWatchPolling() {
-  const { user } = useCloudAccount();
   const [status, setStatus] = useState<DeviceStatus | null>(null);
   const [samples, setSamples] = useState<HistorySample[]>([]);
   const [error, setError] = useState("");
@@ -15,8 +12,6 @@ function useAirWatchPolling() {
   const [accessKey, setAccessKey] = useState("");
   const [bluetoothConnected, setBluetoothConnected] = useState(false);
   const [bluetoothDevice, setBluetoothDevice] = useState<BluetoothDeviceInfo | null>(null);
-  const cloudUserRef = useRef(user);
-  cloudUserRef.current = user;
   const refresh = useCallback(async () => {
     if (Capacitor.isNativePlatform()) {
       if (!bluetoothConnected) {
@@ -26,19 +21,13 @@ function useAirWatchPolling() {
       }
       return;
     }
-    if (supabaseConfigured) {
-      if (!cloudUserRef.current) {
-        setStatus(null);
-        setSamples([]);
-        setError("Sign in to view your private cloud readings.");
-        return;
-      }
+    if (airwatchCloudConfigured) {
       try {
         const snapshot = await getCloudSnapshot();
         setStatus(snapshot.status);
         setSamples(snapshot.samples);
         setLastSuccess(snapshot.status ? Date.now() : null);
-        setError(snapshot.status ? "" : "No cloud readings yet. Connect the APK to your device while signed in.");
+        setError(snapshot.status ? "" : "No cloud readings yet. Connect the APK to the device and keep the phone online.");
       } catch (e) {
         setStatus(null);
         setError(e instanceof Error ? e.message : "Could not load cloud readings");
@@ -90,8 +79,7 @@ function useAirWatchPolling() {
             });
         }
         if (
-          supabaseConfigured &&
-          cloudUserRef.current &&
+          airwatchCloudConfigured &&
           nextStatus.valid &&
           !cloudUploadInFlight &&
           now - lastCloudUploadAt >= 30000

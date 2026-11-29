@@ -51,11 +51,11 @@ export default function CloudAccountScreen({
           <span className="cloud-auth-mark">A</span>
           <div>
             <b>AirWatch Cloud</b>
-            <small>Private sensor dashboard</small>
+            <small>Optional account settings</small>
           </div>
         </div>
         <h1>{creatingAccount ? "Create your account" : "Sign in to AirWatch"}</h1>
-        <p>Sign in on both the APK and website to sync your device readings privately.</p>
+        <p>Sensor readings are public on the AirWatch dashboard. Account sign-in is optional.</p>
         {(initializationError || error) && (
           <p className="cloud-auth-error" role="alert">{error || initializationError}</p>
         )}
@@ -101,7 +101,7 @@ export default function CloudAccountScreen({
           Download the Android APK
         </a>
         <small className="cloud-auth-footnote">
-          Your readings are private to the account that uploaded them.
+          Anyone who can access the dashboard can view its sensor readings.
         </small>
       </section>
     </main>
