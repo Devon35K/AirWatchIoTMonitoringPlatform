@@ -13,12 +13,15 @@ const status = {
 
 test("accepts explicit unavailable status without treating it as a sensor reading", () => {
   assert.equal(parseDeviceStatus(status).valid, false);
+  assert.equal(parseDeviceStatus({ ...status, alarmThreshold: 2000 }).alarmThreshold, 2000);
 });
 
 test("rejects incomplete and non-finite status payloads", () => {
   assert.throws(() => parseDeviceStatus({ ...status, wifi: undefined }), /Invalid AirWatch status/);
   assert.throws(() => parseDeviceStatus({ ...status, co2: Number.NaN }), /Invalid AirWatch status/);
   assert.throws(() => parseDeviceStatus({ ...status, displayTheme: "sepia" }), /Invalid AirWatch status/);
+  assert.throws(() => parseDeviceStatus({ ...status, alarmThreshold: 5001 }), /Invalid AirWatch status/);
+  assert.throws(() => parseDeviceStatus({ ...status, alarmThreshold: 1200.5 }), /Invalid AirWatch status/);
   assert.equal(parseDeviceStatus({ ...status, displayTheme: "dark" }).displayTheme, "dark");
 });
 
