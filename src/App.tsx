@@ -5,6 +5,7 @@ import { useAirWatch } from "./hooks/useAirWatch";
 import { useCloudAccount } from "./hooks/useCloudAccount";
 import { setBuzzerMuted, setDisplayTheme, setFanMode, type HistorySample } from "./services/airwatchApi";
 import { bluetooth, type BluetoothDeviceInfo } from "./services/airwatchBluetooth";
+import { uploadAirWatchMedia } from "./services/airwatchMedia";
 import { airwatchCloudConfigured } from "./services/airwatchCloud";
 import CloudAccountScreen from "./components/CloudAccountScreen";
 import DeploymentGuidePage from "./components/DeploymentGuidePage";
@@ -265,6 +266,7 @@ const navItems = [
   ["Device Controls", "sliders"],
   ["Bluetooth Connection", "bluetooth"],
   ["Website QR", "qr"],
+  ["Media", "monitor"],
   ["Settings", "settings"],
   ["About AirWatch", "info"],
 ] as const;
@@ -308,7 +310,7 @@ function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <div className="logo-wrap">
       <div className="logo-mark">
-        <Icon name="air" size={24} strokeWidth={2.3} />
+        <img src="/favicon.png" alt={compact ? "AirWatch" : ""} />
       </div>
       {!compact && (
         <div>
@@ -1349,6 +1351,263 @@ function WebsiteQrPage() {
   );
 }
 
+const MEDIA_MAX_BYTES = 5 * 1024 * 1024;const MEDIA_SOURCE_MAX_BYTES = 50 * 1024 * 1024;
+const VIDEO_FPS = 4;
+const VIDEO_MAX_SECONDS = 10;
+
+function MediaPage() {
+  const { status, bluetoothConnected } = useAirWatch();
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  const uploadSelectedMedia = async (file: File) => {
+    setMessage("");
+    setError("");
+    if (!Capacitor.isNativePlatform()) {
+      setError("Media transfer is available in the Android APK.");
+      return;
+    }
+    if (!bluetoothConnected || !status) {
+      setError("Connect the APK to AirWatch over Bluetooth first.");
+      return;
+    }
+    if (!status.wifi.connected || !status.wifi.ip) {
+      setError("Connect AirWatch and this phone to the same Wi-Fi network. Configure Wi-Fi in Settings first.");
+      return;
+    }
+    if (!status.mediaToken) {
+      setError("The ESP32 firmware does not include media-transfer support. Update the device firmware first.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (file.size === 0 || file.size > MEDIA_SOURCE_MAX_BYTES) {
+        throw new Error("Choose a non-empty image or a video smaller than 50 MB.");
+      }
+      let mediaBlob: Blob;
+      let filename: string;
+      const lowerName = file.name.toLowerCase();
+      const isImage = file.type.startsWith("image/") || /\.(jpe?g|png|gif|webp|bmp)$/.test(lowerName);
+      const isVideo = file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/.test(lowerName);
+      if (isImage) {
+        setProgress("Preparing 320 × 240 image…");
+        mediaBlob = await imageToJpeg(file);
+        filename = `airwatch_${Date.now()}.jpg`;
+      } else if (isVideo) {
+        setProgress("Converting video to AirWatch frames…");
+        mediaBlob = await videoToAirWatch(file, setProgress);
+        filename = `airwatch_${Date.now()}.awv`;
+      } else {
+        throw new Error("Choose an image or a video supported by Android.");
+      }
+
+      if (mediaBlob.size > MEDIA_MAX_BYTES) {
+        throw new Error("The converted media is larger than 5 MB.");
+      }
+      setProgress("Uploading media to the ESP32 over Wi-Fi…");
+      await uploadAirWatchMedia({
+        host: status.wifi.ip,
+        filename,
+        token: status.mediaToken,
+        base64: await blobToBase64(mediaBlob),
+      });
+      setMessage(`${file.name} uploaded. AirWatch is displaying it on the TFT.`);
+      setProgress("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Media transfer failed.");
+      setProgress("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="ESP32-S3 display"
+        title="Send a photo or video"
+        description="Choose media on your phone. The APK converts it for the TFT and transfers it to the ESP32 over local Wi-Fi."
+      />
+      <section className="panel settings-card">
+        <h2>Transfer to device</h2>
+        <p>
+          Connect the APK to AirWatch over Bluetooth, and connect both the phone and ESP32 to the same Wi-Fi network.
+          Photos are resized to 320 × 240. Videos are converted to 4 fps and are limited to 10 seconds.
+        </p>
+        {Capacitor.isNativePlatform() && status && (
+          <p role="status">
+            Wi-Fi: {status.wifi.connected ? `connected at ${status.wifi.ip}` : "not connected"}
+          </p>
+        )}
+        <label className="secondary-btn inline-flex w-fit cursor-pointer items-center gap-2">
+          <Icon name="download" size={16} />
+          {busy ? "Preparing media…" : "Choose image or video"}
+          <input
+            type="file"
+            accept="image/*,video/*"
+            className="sr-only"
+            disabled={busy}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void uploadSelectedMedia(file);
+            }}
+          />
+        </label>
+        {progress && <p role="status">{progress}</p>}
+        {message && <p role="status">{message}</p>}
+        {error && <p role="alert" className="text-red-600">{error}</p>}
+        <p className="text-sm text-slate-500">
+          Supported input: phone-readable images and videos. Video transfer uses a short, low-frame-rate format for the ESP32 display.
+        </p>
+      </section>
+    </>
+  );
+}
+
+function drawCover(
+  context: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+) {
+  const scale = Math.max(320 / sourceWidth, 240 / sourceHeight);
+  const cropWidth = 320 / scale;
+  const cropHeight = 240 / scale;
+  const cropX = (sourceWidth - cropWidth) / 2;
+  const cropY = (sourceHeight - cropHeight) / 2;
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, 320, 240);
+  context.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, 320, 240);
+}
+
+function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => blob ? resolve(blob) : reject(new Error("Could not encode media as JPEG.")),
+      "image/jpeg",
+      quality,
+    );
+  });
+}
+
+async function imageToJpeg(file: File): Promise<Blob> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = objectUrl;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 240;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not prepare the image canvas.");
+    drawCover(context, image, image.naturalWidth, image.naturalHeight);
+    return await canvasToJpeg(canvas, 0.82);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function waitForVideoEvent(video: HTMLVideoElement, eventName: "loadedmetadata" | "loadeddata" | "seeked") {
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      video.removeEventListener(eventName, onReady);
+      video.removeEventListener("error", onError);
+    };
+    const onReady = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error("Android could not decode this video. Try an MP4 or WebM file."));
+    };
+    video.addEventListener(eventName, onReady, { once: true });
+    video.addEventListener("error", onError, { once: true });
+  });
+}
+
+async function videoToAirWatch(file: File, reportProgress: (progress: string) => void): Promise<Blob> {
+  const objectUrl = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  video.preload = "auto";
+  video.muted = true;
+  video.playsInline = true;
+  try {
+    const metadataReady = waitForVideoEvent(video, "loadedmetadata");
+    video.src = objectUrl;
+    await metadataReady;
+    if (!Number.isFinite(video.duration) || video.duration <= 0 || video.duration > VIDEO_MAX_SECONDS) {
+      throw new Error(`Video must be between 0 and ${VIDEO_MAX_SECONDS} seconds long.`);
+    }
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      await waitForVideoEvent(video, "loadeddata");
+    }
+
+    const frameCount = Math.max(1, Math.ceil(video.duration * VIDEO_FPS));
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 240;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not prepare the video canvas.");
+
+    const frames: Uint8Array[] = [];
+    let totalBytes = 12;
+    for (let index = 0; index < frameCount; index++) {
+      if (index > 0) {
+        const seeked = waitForVideoEvent(video, "seeked");
+        video.currentTime = Math.min(index / VIDEO_FPS, Math.max(0, video.duration - 0.01));
+        await seeked;
+      }
+      drawCover(context, video, video.videoWidth, video.videoHeight);
+      const frame = await canvasToJpeg(canvas, 0.58);
+      if (frame.size > 48 * 1024) {
+        throw new Error("A video frame is too large to play reliably on the ESP32.");
+      }
+      totalBytes += 4 + frame.size;
+      if (totalBytes > MEDIA_MAX_BYTES) {
+        throw new Error("The converted video is larger than 5 MB. Use a shorter or simpler clip.");
+      }
+      frames.push(new Uint8Array(await frame.arrayBuffer()));
+      reportProgress(`Converting video frame ${index + 1} of ${frameCount}…`);
+    }
+
+    const output = new Uint8Array(totalBytes);
+    output.set([0x41, 0x57, 0x56, 0x31], 0);
+    const header = new DataView(output.buffer);
+    header.setUint16(4, 320, true);
+    header.setUint16(6, 240, true);
+    header.setUint16(8, VIDEO_FPS, true);
+    header.setUint16(10, frameCount, true);
+    let offset = 12;
+    for (const frame of frames) {
+      header.setUint32(offset, frame.length, true);
+      offset += 4;
+      output.set(frame, offset);
+      offset += frame.length;
+    }
+    return new Blob([output], { type: "application/octet-stream" });
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
 function SettingsPage({
   co2Threshold,
   alertsEnabled,
@@ -2286,6 +2545,7 @@ export default function App() {
           {active === "Device Controls" && <ControlsPage toast={notify} />}
           {active === "Bluetooth Connection" && <BluetoothPage />}
           {active === "Website QR" && <WebsiteQrPage />}
+          {active === "Media" && <MediaPage />}
           {active === "Settings" && <SettingsPage
             co2Threshold={co2Threshold}
             alertsEnabled={alertsEnabled}
