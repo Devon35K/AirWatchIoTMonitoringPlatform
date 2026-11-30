@@ -1,7 +1,7 @@
 /*
  AirWatch v3.3 MODERN LANDSCAPE + STARTUP CHIME — ESP32-S3-N16R8
  Original GPIO assignments and original device functions retained.
- Features: Modern 320x240 TFT, four swipe pages, Bluetooth Low Energy
+ Features: Modern 320x240 TFT, five swipe pages, Bluetooth Low Energy
  sensor updates and remote controls.
  Hardware outputs GPIO6/7 MUST drive appropriate transistor/MOSFET stages;
  never connect a motor or high-current buzzer directly to an ESP32 GPIO.
@@ -81,7 +81,8 @@ Adafruit_NeoPixel pixels(1,NEOPIXEL_PIN,NEO_GRB+NEO_KHZ800);
 SensirionI2cScd4x scd4x;
 Preferences prefs;
 
-enum Page : uint8_t { PAGE_HOME=0, PAGE_CLOCK=1, PAGE_BLUETOOTH=2, PAGE_TIME=3 };
+enum Page : uint8_t { PAGE_HOME=0, PAGE_CLOCK=1, PAGE_BLUETOOTH=2, PAGE_TIME=3, PAGE_WEBSITE=4 };
+const int PAGE_COUNT=5;
 enum FanMode : uint8_t { FAN_AUTO=0, FAN_FORCE_ON=1, FAN_FORCE_OFF=2 };
 Page currentPage=PAGE_HOME;
 FanMode fanMode=FAN_AUTO;
@@ -97,6 +98,17 @@ uint32_t latestReadingEpoch=0;
 uint64_t uptimeMs64=0;
 uint32_t previousMillis32=0;
 bool pageNeedsDraw=true;
+
+// Version 4, error correction M, for https://airwatchiotmonitoringplatform.onrender.com
+const uint64_t WEBSITE_QR_ROWS[33]={
+  0x1fdcc6f7fULL,0x104e45041ULL,0x175c5b55dULL,0x17595a65dULL,0x1752dc15dULL,
+  0x1051f5c41ULL,0x1fd55557fULL,0x000a67200ULL,0x07eec4abdULL,0x158eff8caULL,
+  0x0bd78065fULL,0x148dd8d56ULL,0x1b47dd2e4ULL,0x1c10f6b26ULL,0x1a52f8b97ULL,
+  0x0bb486f58ULL,0x1ecaad48bULL,0x1d909e10dULL,0x156d42ad0ULL,0x1609781bbULL,
+  0x1eceaa7eeULL,0x1daaa26a6ULL,0x1fd035133ULL,0x110aba8e9ULL,0x06d1471f9ULL,
+  0x000775b18ULL,0x1fdeee955ULL,0x10595f915ULL,0x1757773faULL,0x175babf32ULL,
+  0x175eae2eaULL,0x1045ce459ULL,0x1fc898a98ULL
+};
 
 // Set false to disable the startup confirmation sounds.
 const bool STARTUP_SOUND_ENABLED = true;
@@ -207,7 +219,7 @@ void drawAirWatchLogo(int x, int y, int size) {
   }
 }
 void navDots() {
-  for(int i=0;i<4;i++) {
+  for(int i=0;i<PAGE_COUNT;i++) {
     int x=270+i*11;
     tft.fillCircle(x,16,i==(int)currentPage?3:2,i==(int)currentPage?CYAN:DARKGREY);
   }
@@ -224,7 +236,7 @@ void footer(const char* hint) {
   tft.fillRect(0,223,320,17,BG);
   tft.drawFastHLine(11,220,298,PANEL2);
   labelCaps(hint,13,227);
-  for(int i=0;i<4;i++) tft.fillCircle(273+i*10,231,i==(int)currentPage?3:2,i==(int)currentPage?CYAN:DARKGREY);
+  for(int i=0;i<PAGE_COUNT;i++) tft.fillCircle(273+i*10,231,i==(int)currentPage?3:2,i==(int)currentPage?CYAN:DARKGREY);
 }
 void deselectSPI(){digitalWrite(TFT_CS,HIGH);digitalWrite(TOUCH_CS,HIGH);digitalWrite(SD_CS,HIGH);}
 String qualityName(uint16_t c){return c<800?"EXCELLENT":c<1200?"GOOD":c<2000?"POOR":"UNHEALTHY";}
@@ -371,7 +383,7 @@ void drawTimeDate() {
   labelCaps("PHILIPPINE STANDARD TIME / UTC+8",23,72);
   tft.drawFastHLine(24,157,272,PANEL2);
   labelCaps("SYNC FROM PHONE OVER BLUETOOTH",25,172);
-  footer("SWIPE RIGHT FOR BLUETOOTH");
+  footer("SWIPE LEFT FOR WEBSITE");
 }
 void updateTimeDate() {
   time_t now=time(nullptr);
@@ -399,8 +411,33 @@ void drawBluetooth() {
   centerAt("LIVE SENSOR DATA STREAMS",160,173,1,GREEN);
   footer("KEEP BLUETOOTH ENABLED ON PHONE");
 }
-void drawPage(){deselectSPI();if(currentPage==PAGE_HOME)drawHome();else if(currentPage==PAGE_CLOCK)drawClock();else if(currentPage==PAGE_BLUETOOTH)drawBluetooth();else drawTimeDate();pageNeedsDraw=false;}
-void changePage(int direction){int p=((int)currentPage+direction+4)%4;currentPage=(Page)p;pageNeedsDraw=true;touching=false;}
+void drawWebsite() {
+  tft.fillScreen(BG);
+  header("OPEN AIRWATCH WEBSITE");
+  const int moduleSize=4;
+  const int quietZone=4*moduleSize;
+  const int qrSize=33*moduleSize;
+  const int outerSize=qrSize+2*quietZone;
+  const int qrX=(TFT_WIDTH-outerSize)/2;
+  const int qrY=48;
+  tft.fillRect(qrX,qrY,outerSize,outerSize,ILI9341_WHITE);
+  for(int row=0;row<33;row++) {
+    int runStart=-1;
+    for(int col=0;col<=33;col++) {
+      const bool dark=col<33&&((WEBSITE_QR_ROWS[row]>>(32-col))&1ULL);
+      if(dark&&runStart<0)runStart=col;
+      if(!dark&&runStart>=0) {
+        tft.fillRect(qrX+quietZone+runStart*moduleSize,
+                     qrY+quietZone+row*moduleSize,
+                     (col-runStart)*moduleSize,moduleSize,ILI9341_BLACK);
+        runStart=-1;
+      }
+    }
+  }
+  footer("SCAN QR WITH YOUR PHONE");
+}
+void drawPage(){deselectSPI();if(currentPage==PAGE_HOME)drawHome();else if(currentPage==PAGE_CLOCK)drawClock();else if(currentPage==PAGE_BLUETOOTH)drawBluetooth();else if(currentPage==PAGE_TIME)drawTimeDate();else drawWebsite();pageNeedsDraw=false;}
+void changePage(int direction){int p=((int)currentPage+direction+PAGE_COUNT)%PAGE_COUNT;currentPage=(Page)p;pageNeedsDraw=true;touching=false;}
 bool readTouch(int&sx,int&sy){digitalWrite(TFT_CS,HIGH);digitalWrite(SD_CS,HIGH);if(!touch.touched()){digitalWrite(TOUCH_CS,HIGH);return false;}TS_Point p=touch.getPoint();digitalWrite(TOUCH_CS,HIGH);int a=TOUCH_SWAP_XY?p.y:p.x,b=TOUCH_SWAP_XY?p.x:p.y;sx=map(a,TOUCH_X_MIN,TOUCH_X_MAX,0,TFT_WIDTH-1);sy=map(b,TOUCH_Y_MIN,TOUCH_Y_MAX,0,TFT_HEIGHT-1);if(TOUCH_INVERT_X)sx=TFT_WIDTH-1-sx;if(TOUCH_INVERT_Y)sy=TFT_HEIGHT-1-sy;sx=constrain(sx,0,TFT_WIDTH-1);sy=constrain(sy,0,TFT_HEIGHT-1);return true;}
 void checkSwipe(){int x,y;unsigned long now=millis();if(readTouch(x,y)){if(!touching){touching=true;touchStartX=x;touchStartY=y;touchStartMs=now;}touchLastX=x;touchLastY=y;touchLastSeenMs=now;return;}if(touching&&now-touchLastSeenMs>TOUCH_RELEASE_MS){touching=false;int dx=touchLastX-touchStartX,dy=touchLastY-touchStartY;if(touchLastSeenMs-touchStartMs<=SWIPE_MAX_MS&&abs(dx)>=SWIPE_MIN_PX&&abs(dx)>abs(dy)*2)changePage(dx<0?1:-1);}}
 void setSystem(bool enabled){systemOn=enabled;fanUpdate();ledUpdate();buzzerUpdate();if(!enabled){digitalWrite(BUZZER_PIN,LOW);beepState=false;deselectSPI();tft.fillScreen(BG);centerAt("AIRWATCH",160,88,3,CYAN);centerAt("MONITOR PAUSED",160,137,2,GREY);centerAt("PRESS SYSTEM BUTTON TO RESUME",160,191,1,TEXT);}else pageNeedsDraw=true;}

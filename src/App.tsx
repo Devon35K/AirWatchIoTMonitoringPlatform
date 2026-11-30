@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
+import QRCode from "qrcode";
 import { useAirWatch } from "./hooks/useAirWatch";
 import { useCloudAccount } from "./hooks/useCloudAccount";
 import { setBuzzerMuted, setDisplayTheme, setFanMode, type HistorySample } from "./services/airwatchApi";
@@ -263,10 +264,12 @@ const navItems = [
   ["Historical Data", "history"],
   ["Device Controls", "sliders"],
   ["Bluetooth Connection", "bluetooth"],
+  ["Website QR", "qr"],
   ["Settings", "settings"],
   ["About AirWatch", "info"],
 ] as const;
 
+const AIRWATCH_WEBSITE_URL = "https://airwatchiotmonitoringplatform.onrender.com";
 const CO2_THRESHOLD_MIN_PPM = 400;
 const CO2_THRESHOLD_MAX_PPM = 5000;
 const CO2_THRESHOLD_STORAGE_KEY = "airwatch-co2-warning-threshold-v1";
@@ -1287,6 +1290,65 @@ function BluetoothPage() {
     </div></div>
   </div>;
 }
+
+function WebsiteQrPage() {
+  const [qrDataUrl, setQrDataUrl] = useState("");
+  const [qrError, setQrError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void QRCode.toDataURL(AIRWATCH_WEBSITE_URL, {
+      errorCorrectionLevel: "M",
+      margin: 4,
+      width: 280,
+    })
+      .then((dataUrl) => {
+        if (active) setQrDataUrl(dataUrl);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setQrError(error instanceof Error ? error.message : "Could not generate the website QR code");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="AirWatch website"
+        title="Open AirWatch online"
+        description="Scan this code with another device, or open the website directly."
+      />
+      <section className="panel mx-auto flex w-full max-w-lg flex-col items-center gap-5 p-6 text-center">
+        {qrError ? (
+          <p role="alert" className="text-sm text-red-600">QR code unavailable: {qrError}</p>
+        ) : qrDataUrl ? (
+          <img
+            src={qrDataUrl}
+            alt={`QR code linking to ${AIRWATCH_WEBSITE_URL}`}
+            className="block h-auto w-64 max-w-full rounded-xl bg-white p-2 shadow-md"
+          />
+        ) : (
+          <p role="status" className="text-sm text-slate-500">Generating QR code…</p>
+        )}
+        <a
+          className="secondary-btn inline-flex items-center gap-2"
+          href={AIRWATCH_WEBSITE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Icon name="arrow" size={16} />
+          Open AirWatch website
+        </a>
+        <p className="break-all text-sm text-slate-500">{AIRWATCH_WEBSITE_URL}</p>
+      </section>
+    </>
+  );
+}
+
 function SettingsPage({
   co2Threshold,
   alertsEnabled,
@@ -2223,6 +2285,7 @@ export default function App() {
           {active === "Historical Data" && <HistoryPage />}
           {active === "Device Controls" && <ControlsPage toast={notify} />}
           {active === "Bluetooth Connection" && <BluetoothPage />}
+          {active === "Website QR" && <WebsiteQrPage />}
           {active === "Settings" && <SettingsPage
             co2Threshold={co2Threshold}
             alertsEnabled={alertsEnabled}

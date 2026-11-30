@@ -22,6 +22,8 @@ The current BLE implementation is not paired, encrypted, or authenticated. Wi-Fi
 
 The supplied JPEG logo is embedded in the sketch as a compact 64×64 monochrome bitmap and drawn on the TFT header and startup screen. No JPEG decoder or filesystem asset is required.
 
+The TFT has five swipe pages. The final **Website** page displays a QR code that opens `https://airwatchiotmonitoringplatform.onrender.com`; swipe left from the Philippines time page to reach it. The QR matrix is embedded in firmware and does not require Wi-Fi or an SD card to display, though the phone needs internet access to load the website.
+
 ## Hardware profile gate
 
 The sketch maps SCD41 SDA/SCL 4/5; fan/buzzer 6/7; TFT CS/DC/RST 10/14/21; SPI MOSI/SCK/MISO 11/12/13; touch/SD CS 16/17; NeoPixel 18; buttons 1/2. Verify actual wiring against the specific board and modules before power-up. Verify battery protection, ESP32 input voltage, driver current ratings, flyback diode, and display/touch logic levels.
