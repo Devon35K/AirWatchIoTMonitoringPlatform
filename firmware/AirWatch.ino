@@ -91,7 +91,6 @@ uint16_t co2ppm=0;
 float temperatureC=NAN, humidityRH=NAN;
 float fanOnTemp=30.0f, fanOffTemp=28.0f;
 uint16_t alarmOnPPM=2000, alarmOffPPM=1800;
-const uint16_t ALARM_THRESHOLD_MIN_PPM=400, ALARM_THRESHOLD_MAX_PPM=5000;
 unsigned long lastSensorPoll=0,lastDisplayUpdate=0,lastBeepToggle=0;
 uint32_t latestSampleMillis=0;
 uint32_t latestReadingEpoch=0;
@@ -499,7 +498,6 @@ String makeStatusJson(){
   out+=",\"fanMode\":\""+String(fanModeName())+"\"";
   out+=",\"muted\":"+String(soundEnabled?"false":"true");
   out+=",\"alarmActive\":"+String(buzzerActive?"true":"false");
-  out+=",\"alarmThreshold\":"+String(alarmOnPPM);
   out+=",\"systemOn\":"+String(systemOn?"true":"false");
   out+=",\"uptimeSeconds\":"+String((unsigned long)(uptimeMs64/1000ULL));
   out+=",\"lastReadingUptime\":"+String((unsigned long)latestSampleMillis);
@@ -530,29 +528,21 @@ bool applyControl(const String& body){
   String fm=getJsonString(body,"fanMode");
   String mute=getJsonString(body,"muted");
   String theme=getJsonString(body,"displayTheme");
-  String alarmThreshold=getJsonString(body,"alarmThreshold");
   String unixTime=getJsonString(body,"unixTime");
   String nextWifiSSID=getJsonString(body,"wifiSSID");
   String nextWifiPassword=getJsonString(body,"wifiPassword");
   const bool hasFan=body.indexOf("\"fanMode\"")>=0;
   const bool hasMute=body.indexOf("\"muted\"")>=0;
   const bool hasTheme=body.indexOf("\"displayTheme\"")>=0;
-  const bool hasAlarmThreshold=body.indexOf("\"alarmThreshold\"")>=0;
   const bool hasTime=body.indexOf("\"unixTime\"")>=0;
   const bool hasWifiSSID=body.indexOf("\"wifiSSID\"")>=0;
   const bool hasWifiPassword=body.indexOf("\"wifiPassword\"")>=0;
   const bool hasWifi=hasWifiSSID&&hasWifiPassword;
-  if(!hasFan&&!hasMute&&!hasTheme&&!hasAlarmThreshold&&!hasTime&&!hasWifi)return false;
+  if(!hasFan&&!hasMute&&!hasTheme&&!hasTime&&!hasWifi)return false;
   if(hasWifiSSID!=hasWifiPassword)return false;
   if(hasFan&&fm!="auto"&&fm!="on"&&fm!="off")return false;
   if(hasMute&&mute!="true"&&mute!="false")return false;
   if(hasTheme&&theme!="light"&&theme!="dark")return false;
-  if(hasAlarmThreshold){
-    if(alarmThreshold.length()==0||alarmThreshold.length()>4)return false;
-    for(size_t i=0;i<alarmThreshold.length();i++)if(!isdigit((unsigned char)alarmThreshold[i]))return false;
-    unsigned long threshold=strtoul(alarmThreshold.c_str(),nullptr,10);
-    if(threshold<ALARM_THRESHOLD_MIN_PPM||threshold>ALARM_THRESHOLD_MAX_PPM)return false;
-  }
   if(hasWifi&&(nextWifiSSID.length()==0||nextWifiSSID.length()>32||!validWifiPassword(nextWifiPassword)))return false;
   uint64_t epoch=0;
   if(hasTime){
@@ -573,11 +563,6 @@ bool applyControl(const String& body){
     applyDisplayTheme(theme);
     prefs.putString("theme",displayTheme);
   }
-  if(hasAlarmThreshold){
-    alarmOnPPM=(uint16_t)strtoul(alarmThreshold.c_str(),nullptr,10);
-    alarmOffPPM=alarmOnPPM>200?alarmOnPPM-200:0;
-    prefs.putUShort("alarm_on",alarmOnPPM);
-  }
   if(hasWifi){
     wifiSSID=nextWifiSSID;
     wifiPassword=nextWifiPassword;
@@ -587,7 +572,6 @@ bool applyControl(const String& body){
     wifiReconnectAt=0;
   }
   fanUpdate();
-  buzzerUpdate();
   if(!soundEnabled){digitalWrite(BUZZER_PIN,LOW);beepState=false;}
   pageNeedsDraw=true;
   return true;
@@ -718,9 +702,6 @@ void setupBLE(){
 void initPreferences(){
   prefs.begin("airwatch",false);
   applyDisplayTheme(prefs.getString("theme","dark"));
-  alarmOnPPM=prefs.getUShort("alarm_on",2000);
-  if(alarmOnPPM<ALARM_THRESHOLD_MIN_PPM||alarmOnPPM>ALARM_THRESHOLD_MAX_PPM)alarmOnPPM=2000;
-  alarmOffPPM=alarmOnPPM>200?alarmOnPPM-200:0;
   wifiSSID=prefs.getString("wifi_ssid","");
   wifiPassword=prefs.getString("wifi_password","");
   if(wifiSSID.length()>0){

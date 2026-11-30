@@ -271,6 +271,7 @@ const navItems = [
   ["About AirWatch", "info"],
 ] as const;
 
+<<<<<<< HEAD
 const AIRWATCH_WEBSITE_URL = "https://airwatchiotmonitoringplatform.onrender.com";
 const CO2_THRESHOLD_MIN_PPM = 400;
 const CO2_THRESHOLD_MAX_PPM = 5000;
@@ -278,6 +279,8 @@ const CO2_THRESHOLD_STORAGE_KEY = "airwatch-co2-warning-threshold-v1";
 const CO2_ALERTS_STORAGE_KEY = "airwatch-co2-alerts-enabled-v1";
 const DEFAULT_CO2_THRESHOLD_PPM = 2000;
 
+=======
+>>>>>>> parent of 55af727 (kojok)
 function Sparkline({
   points,
   color = "#38bdf8",
@@ -738,18 +741,9 @@ function MonitorChart({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function Overview({
-  onConnectionClick,
-  co2Threshold,
-  alertsEnabled,
-}: {
-  onConnectionClick: () => void;
-  co2Threshold: number;
-  alertsEnabled: boolean;
-}) {
+function Overview({ onConnectionClick }: { onConnectionClick: () => void }) {
   const { status, error, samples } = useAirWatch();
   const nativePlatform = Capacitor.isNativePlatform();
-  const warningActive = alertsEnabled && !!status?.valid && status.co2 >= co2Threshold;
   const offlineLabel = nativePlatform
     ? "Device offline"
     : airwatchCloudConfigured
@@ -780,17 +774,6 @@ function Overview({
           <span>Air score</span>
           <strong>{status?.valid ? status.quality : "--"}</strong>
           <small>sensor quality</small>
-        </div>
-      </div>
-      <div className={`co2-warning ${warningActive ? "active" : ""}`} role={warningActive ? "alert" : "status"}>
-        <Icon name="alert" size={18} />
-        <div>
-          <b>{warningActive ? "CO₂ warning active" : "CO₂ warning inactive"}</b>
-          <span>
-            {status?.valid
-              ? `${status.co2} ppm now · warning at ${co2Threshold} ppm${alertsEnabled ? "" : " · alerts disabled"}`
-              : `Warning threshold: ${co2Threshold} ppm · waiting for a sensor reading`}
-          </span>
         </div>
       </div>
       <div className="metric-grid">
@@ -1292,6 +1275,7 @@ function BluetoothPage() {
     </div></div>
   </div>;
 }
+<<<<<<< HEAD
 
 function WebsiteQrPage() {
   const [qrDataUrl, setQrDataUrl] = useState("");
@@ -1619,46 +1603,18 @@ function SettingsPage({
   onAlertsEnabledChange: (enabled: boolean) => void;
   onThresholdSaved: (threshold: number) => void;
 }) {
+=======
+function SettingsPage() {
+>>>>>>> parent of 55af727 (kojok)
   const [darkAuto, setDarkAuto] = useState(false),
-    [sounds, setSounds] = useState(true);
+    [sounds, setSounds] = useState(true),
+    [alerts, setAlerts] = useState(true);
   const { status, bluetoothConnected } = useAirWatch();
-  const [thresholdDraft, setThresholdDraft] = useState(String(co2Threshold));
-  const [thresholdPending, setThresholdPending] = useState(false);
-  const [thresholdMessage, setThresholdMessage] = useState("");
-  const [thresholdError, setThresholdError] = useState("");
   const [wifiSSID, setWifiSSID] = useState("");
   const [wifiPassword, setWifiPassword] = useState("");
   const [wifiPending, setWifiPending] = useState(false);
   const [wifiMessage, setWifiMessage] = useState("");
   const [wifiError, setWifiError] = useState("");
-  useEffect(() => setThresholdDraft(String(co2Threshold)), [co2Threshold]);
-  const saveThreshold = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setThresholdMessage("");
-    setThresholdError("");
-    const threshold = Number(thresholdDraft);
-    if (!Number.isInteger(threshold) || threshold < CO2_THRESHOLD_MIN_PPM || threshold > CO2_THRESHOLD_MAX_PPM) {
-      setThresholdError(`Enter a whole number from ${CO2_THRESHOLD_MIN_PPM} to ${CO2_THRESHOLD_MAX_PPM} ppm.`);
-      return;
-    }
-    setThresholdPending(true);
-    try {
-      if (Capacitor.isNativePlatform()) {
-        if (!bluetoothConnected) throw new Error("Connect to the AirWatch device over Bluetooth before saving the threshold.");
-        await bluetooth.setControl({ alarmThreshold: threshold });
-      }
-      onThresholdSaved(threshold);
-      setThresholdMessage(
-        Capacitor.isNativePlatform()
-          ? `Saved ${threshold} ppm to the ESP32 alarm.`
-          : `In-app warning threshold saved as ${threshold} ppm. Use the APK to update the ESP32 alarm.`,
-      );
-    } catch (error) {
-      setThresholdError(error instanceof Error ? error.message : "Could not save the CO₂ threshold.");
-    } finally {
-      setThresholdPending(false);
-    }
-  };
   const submitWifi = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setWifiMessage("");
@@ -1786,40 +1742,21 @@ function SettingsPage({
         <h2>CO₂ warnings</h2>
         <SettingRow
           icon="bell"
-          title="CO₂ warning indicator"
-          description="Show an in-app warning when readings reach the threshold"
-          control={<Toggle checked={alertsEnabled} onChange={() => onAlertsEnabledChange(!alertsEnabled)} label="CO₂ warnings" />}
+          title="Environmental alerts"
+          description="Show alerts when readings pass configured thresholds"
+          control={<Toggle checked={alerts} onChange={() => setAlerts(!alerts)} label="Alerts" />}
         />
         <SettingRow
           icon="alert"
           title="Warning threshold"
-          description={`Alarm starts at this level. Choose ${CO2_THRESHOLD_MIN_PPM}–${CO2_THRESHOLD_MAX_PPM} ppm.`}
+          description="Project-defined ventilation warning level"
           control={
-            <form className="threshold-form" onSubmit={(event) => void saveThreshold(event)}>
-              <label className="number-input">
-                <input
-                  type="number"
-                  min={CO2_THRESHOLD_MIN_PPM}
-                  max={CO2_THRESHOLD_MAX_PPM}
-                  step="1"
-                  value={thresholdDraft}
-                  onChange={(event) => setThresholdDraft(event.target.value)}
-                  aria-label="CO₂ warning threshold in parts per million"
-                  disabled={thresholdPending}
-                />
-                <span>ppm</span>
-              </label>
-              <button className="secondary-btn" type="submit" disabled={thresholdPending}>
-                {thresholdPending ? "Saving…" : "Save"}
-              </button>
-            </form>
+            <label className="number-input">
+              <input type="number" defaultValue="2000" />
+              <span>ppm</span>
+            </label>
           }
         />
-        {(thresholdMessage || thresholdError) && (
-          <p className={thresholdError ? "wifi-form-error" : "threshold-message"} role={thresholdError ? "alert" : "status"}>
-            {thresholdError || thresholdMessage}
-          </p>
-        )}
       </section>
     </div>
   );
@@ -2283,15 +2220,6 @@ export default function App() {
   const { status, lastSuccess, accessKey, setAccessKey, refresh, bluetoothConnected, cloudSyncError } = useAirWatch();
   const cloudAccount = useCloudAccount();
   const [active, setActive] = useState(Capacitor.isNativePlatform() ? "Overview" : "Home");
-  const [co2Threshold, setCo2Threshold] = useState(() => {
-    const stored = Number(window.localStorage.getItem(CO2_THRESHOLD_STORAGE_KEY));
-    return Number.isInteger(stored) && stored >= CO2_THRESHOLD_MIN_PPM && stored <= CO2_THRESHOLD_MAX_PPM
-      ? stored
-      : DEFAULT_CO2_THRESHOLD_PPM;
-  });
-  const [alertsEnabled, setAlertsEnabled] = useState(
-    () => window.localStorage.getItem(CO2_ALERTS_STORAGE_KEY) !== "false",
-  );
   const [dark, setDark] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showStartupGuide, setShowStartupGuide] = useState(
@@ -2317,20 +2245,6 @@ export default function App() {
   useEffect(() => {
     if (status?.displayTheme) setDark(status.displayTheme === "dark");
   }, [status?.displayTheme]);
-  useEffect(() => {
-    if (status?.alarmThreshold !== undefined) {
-      setCo2Threshold(status.alarmThreshold);
-      window.localStorage.setItem(CO2_THRESHOLD_STORAGE_KEY, String(status.alarmThreshold));
-    }
-  }, [status?.alarmThreshold]);
-  const updateCo2Threshold = (threshold: number) => {
-    setCo2Threshold(threshold);
-    window.localStorage.setItem(CO2_THRESHOLD_STORAGE_KEY, String(threshold));
-  };
-  const updateAlertsEnabled = (enabled: boolean) => {
-    setAlertsEnabled(enabled);
-    window.localStorage.setItem(CO2_ALERTS_STORAGE_KEY, String(enabled));
-  };
   const notify = (text: string) => {
     setToast(text);
     setTimeout(() => setToast(""), 2400);
@@ -2535,15 +2449,12 @@ export default function App() {
           )}
           {active !== "Home" && active !== "Deployment Guide" && cloudSyncError && <div className="cloud-sync-error" role="alert">Cloud sync failed: {cloudSyncError}</div>}
           {active === "Deployment Guide" && <DeploymentGuidePage onOpenHome={() => go("Home")} />}
-          {active === "Overview" && <Overview
-            onConnectionClick={() => go("Bluetooth Connection")}
-            co2Threshold={co2Threshold}
-            alertsEnabled={alertsEnabled}
-          />}
+          {active === "Overview" && <Overview onConnectionClick={() => go("Bluetooth Connection")} />}
           {active === "Live Monitoring" && <ApiPage />}
           {active === "Historical Data" && <HistoryPage />}
           {active === "Device Controls" && <ControlsPage toast={notify} />}
           {active === "Bluetooth Connection" && <BluetoothPage />}
+<<<<<<< HEAD
           {active === "Website QR" && <WebsiteQrPage />}
           {active === "Media" && <MediaPage />}
           {active === "Settings" && <SettingsPage
@@ -2552,6 +2463,9 @@ export default function App() {
             onAlertsEnabledChange={updateAlertsEnabled}
             onThresholdSaved={updateCo2Threshold}
           />}
+=======
+          {active === "Settings" && <SettingsPage />}
+>>>>>>> parent of 55af727 (kojok)
           {active === "About AirWatch" && <AboutPage />}
         </main>
         <footer className="site-footer">
