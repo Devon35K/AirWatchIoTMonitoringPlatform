@@ -273,6 +273,7 @@ const navItems = [
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 const AIRWATCH_WEBSITE_URL = "https://airwatchiotmonitoringplatform.onrender.com";
 const CO2_THRESHOLD_MIN_PPM = 400;
 const CO2_THRESHOLD_MAX_PPM = 5000;
@@ -280,6 +281,8 @@ const CO2_THRESHOLD_STORAGE_KEY = "airwatch-co2-warning-threshold-v1";
 const CO2_ALERTS_STORAGE_KEY = "airwatch-co2-alerts-enabled-v1";
 const DEFAULT_CO2_THRESHOLD_PPM = 2000;
 
+=======
+>>>>>>> parent of 55af727 (kojok)
 =======
 >>>>>>> parent of 55af727 (kojok)
 =======
@@ -1280,6 +1283,7 @@ function BluetoothPage() {
 }
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 
 function WebsiteQrPage() {
   const [qrDataUrl, setQrDataUrl] = useState("");
@@ -1607,6 +1611,9 @@ function SettingsPage({
   onAlertsEnabledChange: (enabled: boolean) => void;
   onThresholdSaved: (threshold: number) => void;
 }) {
+=======
+function SettingsPage() {
+>>>>>>> parent of 55af727 (kojok)
 =======
 function SettingsPage() {
 >>>>>>> parent of 55af727 (kojok)
@@ -2463,6 +2470,7 @@ export default function App() {
           {active === "Bluetooth Connection" && <BluetoothPage />}
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
           {active === "Website QR" && <WebsiteQrPage />}
           {active === "Media" && <MediaPage />}
           {active === "Settings" && <SettingsPage
@@ -2471,6 +2479,9 @@ export default function App() {
             onAlertsEnabledChange={updateAlertsEnabled}
             onThresholdSaved={updateCo2Threshold}
           />}
+=======
+          {active === "Settings" && <SettingsPage />}
+>>>>>>> parent of 55af727 (kojok)
 =======
           {active === "Settings" && <SettingsPage />}
 >>>>>>> parent of 55af727 (kojok)
