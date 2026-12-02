@@ -28,7 +28,7 @@ flowchart TD
   MCU -->|GPIO6 via transistor| FAN
   MCU -->|GPIO7 via transistor| BUZ
   MCU -->|GPIO18| LED
-  MCU -->|GPIO1,2| BTN[Buttons to ground]
+  MCU -->|GPIO1,2,9| BTN[Buttons to ground]
 ```
 
 All supplies/logic share a common GND. This diagram is **functional topology**, not a pin-by-pin certified circuit. Verify power/logic limits of the actual TFT, touch, SD and SCD41 breakout boards; *TFT VCC labeling does not necessarily imply 5V tolerance*.
@@ -39,6 +39,7 @@ All supplies/logic share a common GND. This diagram is **functional topology**, 
 |---|---|---|
 | GPIO1 | Button 1 to GND | INPUT_PULLUP |
 | GPIO2 | Button 2 to GND | INPUT_PULLUP; mute / secondary action |
+| GPIO9 | Additional momentary pause button to GND | INPUT_PULLUP; toggles monitoring like GPIO1 |
 | GPIO4 | SCD41 SDA | I²C; breakout-compatible pull-ups to 3.3V |
 | GPIO5 | SCD41 SCL | I²C; breakout-compatible pull-ups to 3.3V |
 | GPIO6 | Fan driver transistor base through resistor | **Not directly to fan** |

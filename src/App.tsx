@@ -1156,9 +1156,22 @@ function SettingRow({
 }
 
 function ControlsPage({ toast }: { toast: (text: string) => void }) {
-  const { status, refresh, error, accessKey: deviceKey, setAccessKey: setDeviceKey } = useAirWatch();
+  const { status, refresh, error, bluetoothConnected, accessKey: deviceKey, setAccessKey: setDeviceKey } = useAirWatch();
   const [controlError, setControlError] = useState("");
   const [pending, setPending] = useState(false);
+  const setSystem = async (enabled: boolean) => {
+    if (!Capacitor.isNativePlatform() || !bluetoothConnected) {
+      setControlError("Connect to AirWatch over Bluetooth in the APK to pause or resume monitoring.");
+      return;
+    }
+    setPending(true); setControlError("");
+    try {
+      await bluetooth.setControl({ systemOn: enabled });
+      await bluetooth.getStatus();
+      toast(enabled ? "Monitoring resumed" : "Monitoring paused");
+    } catch (e) { setControlError(e instanceof Error ? e.message : "Monitoring command failed"); }
+    finally { setPending(false); }
+  };
   const command = async (action: "auto" | "on" | "off" | "mute" | "unmute") => {
     if (!Capacitor.isNativePlatform() && !deviceKey.trim()) { setControlError("Enter the device access key shown on TFT Page 3."); return; }
     setPending(true); setControlError("");
@@ -1177,14 +1190,14 @@ function ControlsPage({ toast }: { toast: (text: string) => void }) {
     finally { setPending(false); }
   };
   return <div className="page-stack">
-    <PageHeading eyebrow="Remote management" title="Device controls" description="Fan and buzzer commands require confirmation from the connected ESP32." action={<StatusDot online={!!status} label={status ? "Device online" : "Device offline"} />} />
+    <PageHeading eyebrow="Remote management" title="Device controls" description="Commands require confirmation from the connected ESP32." action={<StatusDot online={!!status} label={status ? "Device online" : "Device offline"} />} />
     <section className="panel settings-card">
       {!Capacitor.isNativePlatform() && <label>Device access key (shown on TFT Page 3)<input type="password" autoComplete="off" value={deviceKey} onChange={(e) => setDeviceKey(e.target.value)} /></label>}
       {Capacitor.isNativePlatform() && <p>Commands are sent directly to the connected device over Bluetooth.</p>}
       {(error || controlError) && <p role="alert">{controlError || error}</p>}
     </section>
     <div className="control-grid">
-      <section className="panel control-card"><div className="control-card-head"><span className="control-main-icon"><Icon name="power" /></span><div><h2>Monitoring system</h2><p>System power state reported by device</p></div></div><div className="control-status"><StatusDot online={!!status?.systemOn} label={status?.systemOn ? "System operational" : "Unavailable or off"} /><span>{status ? `Uptime ${Math.floor(status.uptimeSeconds / 3600)}h ${Math.floor(status.uptimeSeconds % 3600 / 60)}m` : "Uptime unavailable"}</span></div></section>
+      <section className="panel control-card"><div className="control-card-head"><span className="control-main-icon"><Icon name="power" /></span><div><h2>Monitoring system</h2><p>System state reported by device</p></div></div><div className="control-status"><StatusDot online={!!status?.systemOn} label={status ? status.systemOn ? "Monitoring active" : "Monitoring paused" : "Device unavailable"} /><span>{status ? `Uptime ${Math.floor(status.uptimeSeconds / 3600)}h ${Math.floor(status.uptimeSeconds % 3600 / 60)}m` : "Uptime unavailable"}</span></div><button className="secondary-btn system-control-button" disabled={pending || !status || !Capacitor.isNativePlatform() || !bluetoothConnected} onClick={() => { if (status) void setSystem(!status.systemOn); }}><Icon name="power" size={16} />{status?.systemOn ? "Pause monitoring" : "Resume monitoring"}</button>{!Capacitor.isNativePlatform() && <p className="control-help">Pause and resume from the APK while connected over Bluetooth.</p>}</section>
       <section className="panel control-card"><div className="control-card-head"><span className="control-main-icon amber-bg"><Icon name="fan" /></span><div><h2>Cooling fan</h2><p>Current status: <b>{status ? status.fanOn ? "On" : "Off" : "Unavailable"}</b></p></div><span className="neutral-tag">{status?.valid ? `${status.temperature.toFixed(1)} C` : "--"}</span></div><div className="segmented">{([["Automatic", "auto"], ["Manual on", "on"], ["Manual off", "off"]] as const).map(([label, mode]) => <button key={mode} disabled={pending || !status} onClick={() => void command(mode)} className={status?.fanMode === mode ? "active" : ""}>{label}</button>)}</div><p>Fan mode: {status?.fanMode ?? "unknown"}</p></section>
       <section className="panel control-card"><div className="control-card-head"><span className="control-main-icon red-bg"><Icon name="volume" /></span><div><h2>Audible warning</h2><p>{status?.alarmActive ? "Alarm active" : "CO2 threshold alarm"}</p></div><Toggle checked={!!status && !status.muted} onChange={() => void command(status?.muted ? "unmute" : "mute")} label="Toggle buzzer" /></div><p>{status ? status.muted ? "Buzzer muted" : "Buzzer enabled" : "Buzzer state unavailable"}</p></section>
       <section className="panel control-card"><div className="control-card-head"><span className="control-main-icon green-bg"><Icon name="light" /></span><div><h2>NeoPixel indicator</h2><p>Air-quality status light</p></div></div><div className="color-preview"><span className="big-led" /><div><b>{status?.valid ? status.quality : "Waiting for sensor"}</b><span>Indicator behavior is automatic</span></div></div></section>

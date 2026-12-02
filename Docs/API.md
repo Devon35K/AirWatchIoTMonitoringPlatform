@@ -44,6 +44,16 @@ Write a UTF-8 JSON object to the control characteristic:
 {"muted":true}
 ```
 
+Pause or resume monitoring:
+
+```json
+{"systemOn":false}
+```
+
+```json
+{"systemOn":true}
+```
+
 ```json
 {"displayTheme":"dark"}
 ```
@@ -60,6 +70,6 @@ Configure Wi-Fi from **APK Settings → ESP32 Wi-Fi connection**:
 
 SSID length is 1–32 UTF-8 bytes. Password may be empty for an open network, 8–63 printable ASCII characters, or a 64-character hexadecimal PSK. The APK fragments larger BLE control writes for phones using the default ATT MTU. The ESP32 stores the network name/password in Preferences and retries joining after disconnects/restarts. Use a 2.4 GHz network; 5 GHz-only networks are not supported.
 
-The APK sends the phone's UTC epoch seconds after connecting. The firmware uses it to set the clock and displays Philippine Standard Time (UTC+8); when Wi-Fi is connected, NTP can set the clock without a phone. Supported values are `fanMode: auto|on|off`, `muted: true|false`, `displayTheme: light|dark`, `unixTime` from 2023 through 2100, and the paired Wi-Fi fields above. Invalid or empty commands are rejected by firmware. After a successful write, the device notifies the updated status. Theme selection is saved in NVS; fan mode and mute state return to their defaults after reboot.
+The APK sends the phone's UTC epoch seconds after connecting. The firmware uses it to set the clock and displays Philippine Standard Time (UTC+8); when Wi-Fi is connected, NTP can set the clock without a phone. Supported values are `systemOn: true|false`, `fanMode: auto|on|off`, `muted: true|false`, `displayTheme: light|dark`, `unixTime` from 2023 through 2100, and the paired Wi-Fi fields above. Invalid or empty commands are rejected by firmware. After a successful write, the device notifies the updated status. Theme selection is saved in NVS; monitoring state, fan mode, and mute state return to their defaults after reboot.
 
 BLE access is not paired, encrypted, or authenticated in this prototype. A nearby BLE client may read device status, send controls, or capture provisioned Wi-Fi credentials. Credentials are stored in device flash. Use only a trusted test network until BLE security and credential protection are implemented. The cloud token is embedded in firmware and can be extracted from the hardware; use a unique token and rotate it if the device or firmware is shared.

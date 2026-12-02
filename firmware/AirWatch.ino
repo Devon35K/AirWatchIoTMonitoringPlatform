@@ -106,7 +106,7 @@ uint32_t latestSampleMillis=0;
 uint32_t latestReadingEpoch=0;
 uint64_t uptimeMs64=0;
 uint32_t previousMillis32=0;
-bool pageNeedsDraw=true;
+bool pageNeedsDraw=true,pauseScreenNeedsDraw=false;
 
 // Pre-encoded version-4 QR modules (error correction M) for the AirWatch website.
 const uint64_t WEBSITE_QR_ROWS[33]={
@@ -489,7 +489,8 @@ bool readTouch(int&sx,int&sy){digitalWrite(TFT_CS,HIGH);digitalWrite(SD_CS,HIGH)
 // Detect a horizontal swipe after release and change pages if timing/distance qualify.
 void checkSwipe(){int x,y;unsigned long now=millis();if(readTouch(x,y)){if(!touching){touching=true;touchStartX=x;touchStartY=y;touchStartMs=now;}touchLastX=x;touchLastY=y;touchLastSeenMs=now;return;}if(touching&&now-touchLastSeenMs>TOUCH_RELEASE_MS){touching=false;int dx=touchLastX-touchStartX,dy=touchLastY-touchStartY;if(touchLastSeenMs-touchStartMs<=SWIPE_MAX_MS&&abs(dx)>=SWIPE_MIN_PX&&abs(dx)>abs(dy)*2)changePage(dx<0?1:-1);}}
 // Pause/resume monitoring and update dependent outputs and the screen accordingly.
-void setSystem(bool enabled){systemOn=enabled;fanUpdate();ledUpdate();buzzerUpdate();if(!enabled){digitalWrite(BUZZER_PIN,LOW);beepState=false;deselectSPI();tft.fillScreen(BG);centerAt("AIRWATCH",160,88,3,CYAN);centerAt("MONITOR PAUSED",160,137,2,GREY);centerAt("PRESS SYSTEM BUTTON TO RESUME",160,191,1,TEXT);}else pageNeedsDraw=true;}
+void drawPausedScreen(){deselectSPI();tft.fillScreen(BG);centerAt("AIRWATCH",160,88,3,CYAN);centerAt("MONITOR PAUSED",160,137,2,GREY);centerAt("PRESS SYSTEM BUTTON OR USE APP",160,191,1,TEXT);}
+void setSystem(bool enabled){systemOn=enabled;fanUpdate();ledUpdate();buzzerUpdate();if(!enabled){digitalWrite(BUZZER_PIN,LOW);beepState=false;pauseScreenNeedsDraw=true;}else{pauseScreenNeedsDraw=false;pageNeedsDraw=true;}}
 // Debounce the system and mute buttons, then apply their actions on press.
 void checkButtons(){unsigned long now=millis();bool state=digitalRead(BUTTON_PIN);if(state!=lastButtonState&&now-lastButtonChange>DEBOUNCE_MS){lastButtonState=state;lastButtonChange=now;if(state==LOW)setSystem(!systemOn);}state=digitalRead(MUTE_PIN);if(state!=lastMuteState&&now-lastMuteChange>DEBOUNCE_MS){lastMuteState=state;lastMuteChange=now;if(state==LOW){soundEnabled=!soundEnabled;if(!soundEnabled){digitalWrite(BUZZER_PIN,LOW);beepState=false;}pageNeedsDraw=true;}}}
 
@@ -579,11 +580,12 @@ bool validWifiPassword(const String&password){
   }
   return true;
 }
-// Validate a control payload before applying supported fan, mute, alarm, theme, time, or Wi-Fi changes.
+// Validate a control payload before applying supported monitoring, fan, mute, alarm, theme, time, or Wi-Fi changes.
 bool applyControl(const String& body){
   if(body.length()>512)return false;
   String fm=getJsonString(body,"fanMode");
   String mute=getJsonString(body,"muted");
+  String nextSystemOn=getJsonString(body,"systemOn");
   String alarmThreshold=getJsonString(body,"alarmOnPPM");
   String theme=getJsonString(body,"displayTheme");
   String unixTime=getJsonString(body,"unixTime");
@@ -591,16 +593,18 @@ bool applyControl(const String& body){
   String nextWifiPassword=getJsonString(body,"wifiPassword");
   const bool hasFan=body.indexOf("\"fanMode\"")>=0;
   const bool hasMute=body.indexOf("\"muted\"")>=0;
+  const bool hasSystemOn=body.indexOf("\"systemOn\"")>=0;
   const bool hasAlarmThreshold=body.indexOf("\"alarmOnPPM\"")>=0;
   const bool hasTheme=body.indexOf("\"displayTheme\"")>=0;
   const bool hasTime=body.indexOf("\"unixTime\"")>=0;
   const bool hasWifiSSID=body.indexOf("\"wifiSSID\"")>=0;
   const bool hasWifiPassword=body.indexOf("\"wifiPassword\"")>=0;
   const bool hasWifi=hasWifiSSID&&hasWifiPassword;
-  if(!hasFan&&!hasMute&&!hasAlarmThreshold&&!hasTheme&&!hasTime&&!hasWifi)return false;
+  if(!hasFan&&!hasMute&&!hasSystemOn&&!hasAlarmThreshold&&!hasTheme&&!hasTime&&!hasWifi)return false;
   if(hasWifiSSID!=hasWifiPassword)return false;
   if(hasFan&&fm!="auto"&&fm!="on"&&fm!="off")return false;
   if(hasMute&&mute!="true"&&mute!="false")return false;
+  if(hasSystemOn&&nextSystemOn!="true"&&nextSystemOn!="false")return false;
   unsigned long nextAlarmThreshold=0;
   if(hasAlarmThreshold){
     if(alarmThreshold.length()==0)return false;
@@ -649,6 +653,10 @@ bool applyControl(const String& body){
     prefs.putString("wifi_password",wifiPassword);
     wifiConnectRequested=true;
     wifiReconnectAt=0;
+  }
+  if(hasSystemOn){
+    const bool nextEnabled=nextSystemOn=="true";
+    if(systemOn!=nextEnabled)setSystem(nextEnabled);
   }
   fanUpdate();
   if(!soundEnabled){digitalWrite(BUZZER_PIN,LOW);beepState=false;}
@@ -966,6 +974,7 @@ void loop(){
   // Keep networking and physical controls responsive during normal operation.
   serviceWiFi();
   checkButtons();
+  if(!systemOn&&pauseScreenNeedsDraw){drawPausedScreen();pauseScreenNeedsDraw=false;}
   if(systemOn){
     // Handle gestures, poll the sensor every two seconds, and refresh the active screen.
     checkSwipe();
