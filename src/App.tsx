@@ -1327,11 +1327,21 @@ function SettingsPage() {
     [sounds, setSounds] = useState(true),
     [alerts, setAlerts] = useState(true);
   const { status, bluetoothConnected } = useAirWatch();
+  const [alarmThresholdPPM, setAlarmThresholdPPM] = useState("2000");
+  const [alarmThresholdDirty, setAlarmThresholdDirty] = useState(false);
+  const [alarmThresholdPending, setAlarmThresholdPending] = useState(false);
+  const [alarmThresholdMessage, setAlarmThresholdMessage] = useState("");
+  const [alarmThresholdError, setAlarmThresholdError] = useState("");
   const [wifiSSID, setWifiSSID] = useState("");
   const [wifiPassword, setWifiPassword] = useState("");
   const [wifiPending, setWifiPending] = useState(false);
   const [wifiMessage, setWifiMessage] = useState("");
   const [wifiError, setWifiError] = useState("");
+  useEffect(() => {
+    if (!alarmThresholdDirty && status?.alarmThresholdPPM !== undefined) {
+      setAlarmThresholdPPM(String(status.alarmThresholdPPM));
+    }
+  }, [alarmThresholdDirty, status?.alarmThresholdPPM]);
   const submitWifi = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setWifiMessage("");
@@ -1368,6 +1378,39 @@ function SettingsPage() {
       setWifiError(error instanceof Error ? error.message : "Could not send Wi-Fi settings to the ESP32.");
     } finally {
       setWifiPending(false);
+    }
+  };
+  const submitAlarmThreshold = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAlarmThresholdMessage("");
+    setAlarmThresholdError("");
+    if (!Capacitor.isNativePlatform()) {
+      setAlarmThresholdError("CO₂ alarm settings are available in the Android APK.");
+      return;
+    }
+    if (!bluetoothConnected || status?.alarmThresholdPPM === undefined) {
+      setAlarmThresholdError("Connect to a device with the updated AirWatch firmware first.");
+      return;
+    }
+    const threshold = Number(alarmThresholdPPM);
+    if (!Number.isInteger(threshold) || threshold < 600 || threshold > 40000) {
+      setAlarmThresholdError("Enter a whole-number threshold from 600 to 40,000 ppm.");
+      return;
+    }
+    setAlarmThresholdPending(true);
+    try {
+      await bluetooth.setControl({ alarmOnPPM: threshold });
+      setAlarmThresholdMessage(
+        `Command sent. Alarm should start at ${threshold.toLocaleString()} ppm and clear below ${(
+          threshold - 200
+        ).toLocaleString()} ppm.`,
+      );
+    } catch (error) {
+      setAlarmThresholdError(
+        error instanceof Error ? error.message : "Could not save the CO₂ alarm threshold.",
+      );
+    } finally {
+      setAlarmThresholdPending(false);
     }
   };
   return (
@@ -1466,14 +1509,54 @@ function SettingsPage() {
         <SettingRow
           icon="alert"
           title="Warning threshold"
-          description="Project-defined ventilation warning level"
-          control={
-            <label className="number-input">
-              <input type="number" defaultValue="2000" />
-              <span>ppm</span>
-            </label>
-          }
+          description="ESP32 audible alarm activation level"
+          control={<span>{status?.alarmThresholdPPM?.toLocaleString() ?? "—"} ppm</span>}
         />
+        {Capacitor.isNativePlatform() ? (
+          status?.alarmThresholdPPM === undefined ? (
+            <p role="status">
+              {bluetoothConnected
+                ? "Update the ESP32 firmware to enable alarm threshold editing."
+                : "Connect to the ESP32 over Bluetooth to edit its alarm threshold."}
+            </p>
+          ) : (
+            <form
+              className="wifi-form"
+              onSubmit={(event) => void submitAlarmThreshold(event)}
+            >
+              <label>
+                Alarm starts at (600–40,000 ppm)
+                <input
+                  type="number"
+                  min={600}
+                  max={40000}
+                  step={1}
+                  required
+                  value={alarmThresholdPPM}
+                  onChange={(event) => {
+                    setAlarmThresholdPPM(event.target.value);
+                    setAlarmThresholdDirty(true);
+                    setAlarmThresholdMessage("");
+                    setAlarmThresholdError("");
+                  }}
+                  disabled={alarmThresholdPending || !bluetoothConnected}
+                />
+              </label>
+              <p>It clears when CO₂ falls 200 ppm below the selected threshold.</p>
+              <button
+                className="secondary-btn"
+                type="submit"
+                disabled={alarmThresholdPending || !bluetoothConnected}
+              >
+                {alarmThresholdPending ? "Saving…" : "Save threshold to ESP32"}
+              </button>
+              {alarmThresholdMessage && <p role="status">{alarmThresholdMessage}</p>}
+              {alarmThresholdError && <p role="alert">{alarmThresholdError}</p>}
+            </form>
+          )
+        ) : (
+          <p>Connect with the Android APK to change the ESP32 alarm threshold.</p>
+        )}
       </section>
     </div>
   );

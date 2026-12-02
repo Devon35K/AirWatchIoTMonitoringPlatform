@@ -14,6 +14,10 @@ export function parseDeviceStatus(value) {
     !["auto", "on", "off"].includes(value.fanMode) ||
     typeof value.muted !== "boolean" ||
     typeof value.alarmActive !== "boolean" ||
+    (value.alarmThresholdPPM !== undefined &&
+      (!Number.isInteger(value.alarmThresholdPPM) ||
+        value.alarmThresholdPPM < 600 ||
+        value.alarmThresholdPPM > 40000)) ||
     typeof value.systemOn !== "boolean" ||
     !isFiniteNumber(value.uptimeSeconds) ||
     !isFiniteNumber(value.lastReadingUptime) ||

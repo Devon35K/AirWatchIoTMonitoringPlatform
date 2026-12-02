@@ -5,6 +5,7 @@ export interface DeviceStatus {
   valid: boolean; co2: number; temperature: number; humidity: number; quality: string;
   displayTheme: "light" | "dark";
   fanOn: boolean; fanMode: "auto" | "on" | "off"; muted: boolean; alarmActive: boolean;
+  alarmThresholdPPM?: number;
   systemOn: boolean; uptimeSeconds: number; lastReadingUptime: number; lastReadingEpoch: number;
   wifi: { connected: boolean; ssid: string; ip: string; apSSID: string; apIP: string };
 }

@@ -19,7 +19,10 @@ test("rejects incomplete and non-finite status payloads", () => {
   assert.throws(() => parseDeviceStatus({ ...status, wifi: undefined }), /Invalid AirWatch status/);
   assert.throws(() => parseDeviceStatus({ ...status, co2: Number.NaN }), /Invalid AirWatch status/);
   assert.throws(() => parseDeviceStatus({ ...status, displayTheme: "sepia" }), /Invalid AirWatch status/);
+  assert.throws(() => parseDeviceStatus({ ...status, alarmThresholdPPM: 500 }), /Invalid AirWatch status/);
+  assert.throws(() => parseDeviceStatus({ ...status, alarmThresholdPPM: 2000.5 }), /Invalid AirWatch status/);
   assert.equal(parseDeviceStatus({ ...status, displayTheme: "dark" }).displayTheme, "dark");
+  assert.equal(parseDeviceStatus({ ...status, alarmThresholdPPM: 2000 }).alarmThresholdPPM, 2000);
 });
 
 test("accepts an empty history and valid chronological sample fields", () => {
