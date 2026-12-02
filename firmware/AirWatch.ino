@@ -101,6 +101,9 @@ const uint16_t ALARM_HYSTERESIS_PPM=200;
 const uint16_t ALARM_MIN_ON_PPM=600, ALARM_MAX_ON_PPM=40000;
 // Millisecond markers schedule sensor reads, screen refreshes, and buzzer toggles.
 unsigned long lastSensorPoll=0,lastDisplayUpdate=0,lastBeepToggle=0;
+const uint16_t ALARM_PATTERN_MS[]={120,100,120,100,360,700};
+uint8_t alarmPatternStep=0;
+bool alarmPatternStarted=false;
 // Reading timestamps and wrap-safe uptime bookkeeping for status/history records.
 uint32_t latestSampleMillis=0;
 uint32_t latestReadingEpoch=0;
@@ -278,8 +281,31 @@ void fanUpdate(){if(!systemOn)fanOn=false;else if(fanMode==FAN_FORCE_ON)fanOn=tr
 void ledUpdate(){pixels.clear();if(systemOn&&valid()){if(co2ppm<800)pixels.setPixelColor(0,pixels.Color(0,255,0));else if(co2ppm<2000)pixels.setPixelColor(0,pixels.Color(255,180,0));else pixels.setPixelColor(0,pixels.Color(255,0,0));}pixels.show();}
 // Latch the alarm on at its upper threshold and clear it below the lower threshold.
 void buzzerUpdate(){if(!systemOn||!valid()){buzzerActive=false;}else if(co2ppm>=alarmOnPPM)buzzerActive=true;else if(co2ppm<alarmOffPPM)buzzerActive=false;}
-// Generate a repeating on/off alarm pattern without blocking the main loop.
-void handleBuzzer(){if(!systemOn||!soundEnabled||!buzzerActive){digitalWrite(BUZZER_PIN,LOW);beepState=false;lastBeepToggle=millis();return;}uint32_t now=millis();if(now-lastBeepToggle >= (beepState?200UL:800UL)){lastBeepToggle=now;beepState=!beepState;digitalWrite(BUZZER_PIN,beepState?HIGH:LOW);}}
+// Repeat a non-blocking short-short-long warning rhythm while the CO2 alarm is active.
+void handleBuzzer(){
+  if(!systemOn||!soundEnabled||!buzzerActive){
+    digitalWrite(BUZZER_PIN,LOW);
+    beepState=false;
+    alarmPatternStep=0;
+    alarmPatternStarted=false;
+    lastBeepToggle=millis();
+    return;
+  }
+  const uint32_t now=millis();
+  if(!alarmPatternStarted){
+    alarmPatternStarted=true;
+    alarmPatternStep=0;
+    beepState=true;
+    digitalWrite(BUZZER_PIN,HIGH);
+    lastBeepToggle=now;
+    return;
+  }
+  if(now-lastBeepToggle<ALARM_PATTERN_MS[alarmPatternStep])return;
+  lastBeepToggle=now;
+  alarmPatternStep=(alarmPatternStep+1)%(sizeof(ALARM_PATTERN_MS)/sizeof(ALARM_PATTERN_MS[0]));
+  beepState=(alarmPatternStep%2)==0;
+  digitalWrite(BUZZER_PIN,beepState?HIGH:LOW);
+}
 // Read a ready SCD41 measurement, update outputs, save history, and log the sample.
 void readSensor(){if(!sensorOK)return;bool ready=false;int16_t err=scd4x.getDataReadyStatus(ready);if(err||!ready)return;uint16_t c=0;float t=NAN,h=NAN;err=scd4x.readMeasurement(c,t,h);if(err||!c||isnan(t)||isnan(h))return;co2ppm=c;temperatureC=t;humidityRH=h;latestSampleMillis=millis();time_t sampleTime=time(nullptr);latestReadingEpoch=sampleTime>1700000000?(uint32_t)sampleTime:0;addSample();fanUpdate();ledUpdate();buzzerUpdate();Serial.printf("[SCD41] %u ppm, %.1f C, %.1f %%RH\n",co2ppm,temperatureC,humidityRH);}
 
